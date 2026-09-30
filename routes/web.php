@@ -21,3 +21,8 @@ Route::get('/operator/dashboard', function () {
 Route::get('/', function () {
     return redirect('/operator/dashboard');
 });
+
+
+Route::get('/register', function () {
+    return view('register');
+});
