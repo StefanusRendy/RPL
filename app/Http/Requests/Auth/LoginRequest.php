@@ -28,7 +28,8 @@ class LoginRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'email' => ['required', 'string', 'email'],
+            // Aturan 'email' dilepas agar bisa menerima Email maupun Nomor HP tanpa error validasi format
+            'email' => ['required', 'string'],
             'password' => ['required', 'string'],
         ];
     }
@@ -42,7 +43,20 @@ class LoginRequest extends FormRequest
     {
         $this->ensureIsNotRateLimited();
 
-        if (! Auth::attempt($this->only('email', 'password'), $this->boolean('remember'))) {
+        $loginInput = trim($this->input('email'));
+
+        // Cek secara otomatis apakah input berupa email atau nomor telepon
+        $fieldType = filter_var($loginInput, FILTER_VALIDATE_EMAIL) ? 'email' : 'phone_number';
+
+        $credentials = [
+            $fieldType => $loginInput,
+            'password' => $this->input('password'),
+        ];
+
+        // Jika login biasa gagal, coba autentikasi standar dengan field email
+        if (! Auth::attempt($credentials, $this->boolean('remember')) && 
+            ! Auth::attempt(['email' => $loginInput, 'password' => $this->input('password')], $this->boolean('remember'))) {
+            
             RateLimiter::hit($this->throttleKey());
 
             throw ValidationException::withMessages([

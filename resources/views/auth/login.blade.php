@@ -1,74 +1,77 @@
 <x-guest-layout>
-    <div class="flex flex-col justify-between min-h-[550px]">
+    <!-- Session Status -->
+    <x-auth-session-status class="mb-4" :status="session('status')" />
+
+    <div class="max-w-md mx-auto bg-white rounded-2xl shadow-xl overflow-hidden border border-gray-100">
         
-        <!-- 1. Gambar Ilustrasi (Dibuat Utuh & Warna Background Menyatu) -->
-        <div class="-mx-6 -mt-4 mb-4 overflow-hidden rounded-t-lg bg-[#203947] flex justify-center items-center py-3">
-            <img src="{{ asset('images/hero-login.jpg') }}?v={{ time() }}" 
-                 alt="EV Charging Illustration" 
-                 class="w-full h-72 object-contain">
+        <!-- Banner Gambar / Ilustrasi Header -->
+        <div class="bg-slate-900 p-6 text-center relative">
+            <div class="w-16 h-16 bg-emerald-500/20 text-emerald-400 rounded-2xl flex items-center justify-center mx-auto mb-2 text-3xl font-black border border-emerald-500/30">
+                ⚡
+            </div>
+            <h2 class="text-xl font-bold text-white">EVChargeHub</h2>
+            <p class="text-xs text-gray-400 mt-0.5">Masuk ke Akun Pengemudi Anda</p>
         </div>
 
-        <!-- 2. Form Login WhatsApp / Nomor HP -->
-        <form method="POST" action="{{ route('login') }}" class="flex-1 flex flex-col justify-between">
+        <!-- Form Login Utama -->
+        <form method="POST" action="{{ route('login') }}" class="p-6 space-y-4">
             @csrf
 
+            <!-- Input Nomor Telepon / Email -->
             <div>
-                <!-- Judul & Subjudul -->
-                <div class="text-center mb-5">
-                    <h2 class="text-base font-bold text-gray-900 leading-snug">Masuk dengan nomor whatsapp</h2>
-                    <p class="text-xs text-gray-400 mt-1">Masukan nomor HP</p>
+                <label for="email" class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">
+                    Nomor Telepon / Email
+                </label>
+                <div class="relative">
+                    <input id="email" type="text" name="email" :value="old('email')" required autofocus
+                        placeholder="Masukkan nomor telepon atau email Anda"
+                        class="w-full bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-xl focus:ring-emerald-500 focus:border-emerald-500 block p-3 transition" />
                 </div>
-
-                <!-- Input Nomor HP -->
-                <div class="mb-3">
-                    <div class="flex items-center bg-gray-200/80 rounded-2xl px-3.5 py-2.5 focus-within:ring-2 focus-within:ring-[#46A2C7] transition">
-                        <!-- Prefix +62 -->
-                        <div class="flex items-center space-x-1.5 pr-3 border-r border-gray-300 select-none">
-                            <span class="text-base">🇮🇩</span>
-                            <span class="text-xs font-semibold text-gray-700">+62</span>
-                        </div>
-                        <!-- Input Field -->
-                        <input type="tel" 
-                               name="nomor_telepon" 
-                               id="nomor_telepon"
-                               placeholder="isikan nomor HP Anda!" 
-                               value="{{ old('nomor_telepon') }}"
-                               required 
-                               autofocus
-                               class="w-full bg-transparent border-none text-xs text-gray-800 font-medium pl-3 focus:outline-none focus:ring-0 p-0">
-                    </div>
-                    <x-input-error :messages="$errors->get('nomor_telepon')" class="mt-1 text-center" />
-                </div>
-
-                <!-- Link Daftar -->
-                <div class="text-center mb-6">
-                    <span class="text-xs text-gray-700">Belum punya akun? </span>
-                    <a href="{{ route('register') }}" class="text-xs text-[#38A3CA] font-semibold hover:underline">Daftar di sini</a>
-                </div>
-
-                <!-- Tombol Kirim -->
-                <button type="submit" class="w-full bg-[#46A2C7] hover:bg-[#3b8db0] active:scale-[0.98] text-white font-semibold py-2.5 rounded-xl text-xs transition shadow-sm">
-                    Kirim
-                </button>
-
-                <!-- Link Metode Lain -->
-                <div class="text-center mt-3.5">
-                    <a href="#" class="text-xs text-[#2C7B9B] font-semibold hover:underline">Masuk menggunakan metode lain</a>
-                </div>
+                <x-input-error :messages="$errors->get('email')" class="mt-1 text-xs" />
             </div>
 
-            <!-- 3. Checkbox Syarat & Ketentuan -->
-            <div class="flex items-start space-x-2 mt-6 pt-4">
-                <input type="checkbox" 
-                       name="terms" 
-                       id="terms" 
-                       required 
-                       class="rounded border-sky-400 text-[#46A2C7] focus:ring-[#46A2C7] h-4 w-4 mt-0.5 cursor-pointer">
-                <label for="terms" class="text-[10px] text-gray-700 leading-tight cursor-pointer">
-                    Dengan masuk, Anda menyetujui <a href="#" class="text-[#38A3CA] font-semibold hover:underline">Syarat dan ketentuan</a> serta <a href="#" class="text-[#38A3CA] font-semibold hover:underline">kebijakan privasi</a>
+            <!-- Input Password -->
+            <div>
+                <div class="flex justify-between items-center mb-1">
+                    <label for="password" class="block text-xs font-bold text-gray-700 uppercase tracking-wider">
+                        Kata Sandi (Password)
+                    </label>
+                    @if (Route::has('password.request'))
+                        <a class="text-xs text-emerald-600 hover:text-emerald-700 font-semibold" href="{{ route('password.request') }}">
+                            Lupa Password?
+                        </a>
+                    @endif
+                </div>
+                <input id="password" type="password" name="password" required autocomplete="current-password"
+                    placeholder="Masukkan kata sandi Anda"
+                    class="w-full bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-xl focus:ring-emerald-500 focus:border-emerald-500 block p-3 transition" />
+                <x-input-error :messages="$errors->get('password')" class="mt-1 text-xs" />
+            </div>
+
+            <!-- Remember Me & Syarat Ketentuan -->
+            <div class="flex items-center justify-between pt-1">
+                <label for="remember_me" class="inline-flex items-center cursor-pointer">
+                    <input id="remember_me" type="checkbox" name="remember" 
+                        class="rounded border-gray-300 text-emerald-600 shadow-sm focus:ring-emerald-500 w-4 h-4">
+                    <span class="ms-2 text-xs text-gray-600 font-medium">Ingat Saya</span>
                 </label>
             </div>
-        </form>
 
+            <!-- Tombol Submit Login -->
+            <button type="submit" 
+                class="w-full bg-emerald-500 hover:bg-emerald-600 text-white font-bold py-3 px-4 rounded-xl shadow-lg transition duration-200 text-sm flex items-center justify-center gap-2">
+                Masuk Sekarang
+            </button>
+
+            <!-- Link Register / Daftar Baru -->
+            <div class="text-center pt-2 border-t border-gray-100">
+                <p class="text-xs text-gray-500">
+                    Belum punya akun? 
+                    <a href="{{ route('register') }}" class="text-emerald-600 font-bold hover:underline">
+                        Daftar Akun Baru
+                    </a>
+                </p>
+            </div>
+        </form>
     </div>
 </x-guest-layout>
