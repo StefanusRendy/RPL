@@ -1,3 +1,5 @@
+<?php
+
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
@@ -15,7 +17,10 @@ class AdminDashboardController extends Controller
         $totalSesi = DB::table('charging_sessions')->count();
 
         $totalUser = DB::table('users')->count();
-        $totalOperator = DB::table('users')->where('peran', 'Operator Charging Station')->count();
+
+        $totalOperator = DB::table('users')
+            ->where('peran', 'Operator Charging Station')
+            ->count();
 
         // 2. Status Charger Real-time
         $chargerStatus = DB::table('chargers')
