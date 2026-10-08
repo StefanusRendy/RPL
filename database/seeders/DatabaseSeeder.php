@@ -27,7 +27,7 @@ class DatabaseSeeder extends Seeder
 
         Vehicle::create([
             'user_id' => $user->id, 'name' => 'Hyundai Ioniq 5', 'plate_number' => 'AB 1234 XX',
-            'compatible_port' => 'CCS2 Fast Charging', 'battery_percent' => 30, 'range_km' => 144,
+            'compatible_port' => 'CCS2 Fast Charging', 'battery_percent' => 30, 'battery_capacity_kwh' => 77.4, 'range_km' => 144,
         ]);
 
         $stations = [
