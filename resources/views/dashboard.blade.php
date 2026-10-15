@@ -16,6 +16,15 @@
 
     <!-- State Aplikasi Menggunakan Alpine.js -->
     <div x-data="chargingApp()" x-init="initMap()" class="py-6 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+        @if (session('success'))
+            <div class="rounded-xl bg-emerald-100 px-4 py-3 text-sm font-semibold text-emerald-800">{{ session('success') }}</div>
+        @endif
+        @if (session('error'))
+            <div class="rounded-xl bg-red-100 px-4 py-3 text-sm font-semibold text-red-800">{{ session('error') }}</div>
+        @endif
+        @if ($errors->any())
+            <div class="rounded-xl bg-red-100 px-4 py-3 text-sm text-red-800">{{ $errors->first() }}</div>
+        @endif
 
         <!-- 1. KENDARAAN AKTIF CARD -->
         <div class="bg-gray-900 text-white rounded-2xl p-5 shadow-xl border border-gray-800 flex justify-between items-center">
@@ -25,19 +34,17 @@
                 </div>
                 <div>
                     <p class="text-xs text-gray-400 font-medium">Kendaraan Terdaftar</p>
-                    <h3 class="text-lg font-bold text-white">Hyundai Ioniq 5</h3>
-                    <p class="text-xs text-emerald-400 font-mono">AB 1234 XX • Port Kompatibel: CCS2 Fast Charging</p>
+                    <h3 class="text-lg font-bold text-white">{{ $vehicle?->name ?? 'Belum ada kendaraan' }}</h3>
+                    <p class="text-xs text-emerald-400 font-mono">{{ $vehicle?->plate_number ?? 'Daftarkan kendaraan' }} • Port Kompatibel: {{ $vehicle?->compatible_port ?? '-' }}</p>
                 </div>
             </div>
-            <button @click="alert('Kelola Kendaraan')" class="bg-gray-800 hover:bg-gray-700 text-xs text-gray-200 font-semibold px-3 py-2 rounded-xl border border-gray-700 transition">
-                Ganti Mobil
-            </button>
+            <span class="bg-gray-800 text-xs text-gray-300 px-3 py-2 rounded-xl border border-gray-700">{{ $vehicle ? 'Kendaraan Aktif' : 'Belum Terdaftar' }}</span>
         </div>
 
         <!-- 2. WIDGET TELEMETRI & KENDALI CHARGING -->
         
         <!-- STATE A: STANDBY (BELUM MEMILIH STASIUN & PORT) -->
-        <template x-if="!isCharging">
+        <template x-if="!activeSession">
             <div class="bg-gray-900 text-white rounded-2xl p-6 shadow-xl border border-gray-800 text-center space-y-4">
                 <div class="w-16 h-16 bg-gray-800 text-emerald-400 rounded-full flex items-center justify-center mx-auto text-3xl font-bold border border-gray-700">
                     🔌
@@ -53,7 +60,7 @@
         </template>
 
         <!-- STATE B: SEDANG CHARGING (TELEMETRI REAL-TIME) -->
-        <template x-if="isCharging">
+        <template x-if="activeSession">
             <div class="bg-gray-900 text-white rounded-2xl p-6 shadow-2xl border border-emerald-500/40 relative overflow-hidden">
                 <div class="flex justify-between items-start mb-6">
                     <div>
@@ -61,14 +68,14 @@
                             <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
                             SESI CHARGING BERLANGSUNG
                         </div>
-                        <h3 class="text-xl font-black text-white mt-2" x-text="selectedStation.name"></h3>
+                        <h3 class="text-xl font-black text-white mt-2" x-text="activeSession.station"></h3>
                         <p class="text-xs text-gray-400">
-                            Port Digunakan: <span class="text-emerald-400 font-bold" x-text="selectedPort.name"></span> 
-                            (<span x-text="selectedPort.type"></span> - <span x-text="selectedPort.power"></span>)
+                            Port Digunakan: <span class="text-emerald-400 font-bold" x-text="activeSession.port"></span>
+                            (<span x-text="activeSession.type"></span> - <span x-text="activeSession.power"></span>)
                         </p>
                     </div>
                     <div class="text-right">
-                        <span class="text-3xl font-black text-emerald-400 font-mono" x-text="selectedPort.power"></span>
+                        <span class="text-3xl font-black text-emerald-400 font-mono" x-text="activeSession.power"></span>
                         <span class="text-xs text-gray-400 block font-bold">Kecepatan Daya</span>
                     </div>
                 </div>
@@ -78,12 +85,12 @@
                     <div class="flex justify-between text-sm font-bold">
                         <span class="text-gray-300">Status Baterai Mobil</span>
                         <span class="text-emerald-400 font-mono">
-                            <span x-text="battery"></span>% 
-                            <span class="text-gray-400 text-xs ml-1">(Est. Range: <span class="text-cyan-400" x-text="rangeKm"></span> km)</span>
+                            <span x-text="estimatedBattery().toFixed(0)"></span>%
+                            <span class="text-gray-400 text-xs ml-1">(Est. Range: <span class="text-cyan-400" x-text="estimatedRange().toFixed(0)"></span> km)</span>
                         </span>
                     </div>
                     <div class="w-full bg-gray-800 rounded-full h-4 p-0.5 border border-gray-700">
-                        <div class="bg-gradient-to-r from-emerald-500 to-cyan-400 h-3 rounded-full transition-all duration-500" :style="'width: ' + battery + '%'"></div>
+                        <div class="bg-gradient-to-r from-emerald-500 to-cyan-400 h-3 rounded-full transition-all duration-500" :style="'width: ' + estimatedBattery() + '%'"></div>
                     </div>
                 </div>
 
@@ -91,17 +98,20 @@
                 <div class="grid grid-cols-2 gap-3 mb-6">
                     <div class="bg-gray-800/80 p-3.5 rounded-xl border border-gray-700">
                         <p class="text-xs text-gray-400">Energi Terisi</p>
-                        <p class="text-lg font-bold text-white font-mono mt-0.5"><span x-text="energy.toFixed(2)"></span> <span class="text-xs text-emerald-400">kWh</span></p>
+                        <p class="text-lg font-bold text-white font-mono mt-0.5"><span x-text="estimatedEnergy().toFixed(2)"></span> <span class="text-xs text-emerald-400">kWh</span></p>
                     </div>
                     <div class="bg-gray-800/80 p-3.5 rounded-xl border border-gray-700">
                         <p class="text-xs text-gray-400">Estimasi Biaya Current</p>
-                        <p class="text-lg font-bold text-emerald-400 font-mono mt-0.5">Rp <span x-text="cost.toLocaleString('id-ID')"></span></p>
+                        <p class="text-lg font-bold text-emerald-400 font-mono mt-0.5">Rp <span x-text="estimatedCost().toLocaleString('id-ID')"></span></p>
                     </div>
                 </div>
 
-                <button @click="stopCharging()" class="w-full bg-red-600 hover:bg-red-500 text-white font-bold py-3 rounded-xl shadow-lg transition flex items-center justify-center gap-2 text-sm">
+                <form method="POST" :action="`/charging-sessions/${activeSession.id}/stop`">
+                    @csrf
+                    <button type="submit" class="w-full bg-red-600 hover:bg-red-500 text-white font-bold py-3 rounded-xl shadow-lg transition flex items-center justify-center gap-2 text-sm">
                     🛑 Hentikan Sesi Charging
-                </button>
+                    </button>
+                </form>
             </div>
         </template>
 
@@ -143,7 +153,7 @@
                         </div>
                         <div class="text-right">
                             <span class="text-sm font-extrabold text-emerald-600 block font-mono" x-text="'Rp ' + st.price + ' / kWh'"></span>
-                            <button @click="openStationModal(st)" class="mt-1 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold px-4 py-2 rounded-xl shadow transition">
+                            <button @click="openStationModal(st)" :disabled="activeSession || st.availablePorts === 0" class="mt-1 bg-emerald-500 hover:bg-emerald-600 disabled:bg-gray-400 disabled:cursor-not-allowed text-white text-xs font-bold px-4 py-2 rounded-xl shadow transition">
                                 Pilih Stasiun & Port
                             </button>
                         </div>
@@ -174,9 +184,6 @@
                         <span class="text-gray-400 block">Rating Komunitas:</span>
                         <span class="font-bold text-amber-400" x-text="'★ ' + selectedStation?.rating + ' / 5.0'"></span>
                     </div>
-                    <button @click="alert('Laporkan masalah stasiun ini')" class="text-red-400 hover:underline text-[11px]">
-                        ⚠️ Lapor Rusak
-                    </button>
                 </div>
 
                 <!-- Daftar Port Charger yang Bisa Dipilih -->
@@ -184,38 +191,40 @@
                     <label class="text-xs font-bold text-gray-300 block mb-2">Pilih Port Charger yang Tersedia:</label>
                     <div class="space-y-2">
                         <template x-for="port in selectedStation?.ports" :key="port.id">
-                            <div @click="port.status === 'Available' ? selectedPort = port : null"
+                            <div @click="port.status === 'available' ? selectedPort = port : null"
                                 class="p-3 rounded-xl border transition flex justify-between items-center cursor-pointer"
                                 :class="{
                                     'border-emerald-500 bg-emerald-500/10': selectedPort?.id === port.id,
-                                    'border-gray-700 bg-gray-800 hover:border-gray-600': selectedPort?.id !== port.id && port.status === 'Available',
-                                    'border-gray-800 bg-gray-800/40 opacity-50 cursor-not-allowed': port.status !== 'Available'
+                                    'border-gray-700 bg-gray-800 hover:border-gray-600': selectedPort?.id !== port.id && port.status === 'available',
+                                    'border-gray-800 bg-gray-800/40 opacity-50 cursor-not-allowed': port.status !== 'available'
                                 }">
                                 <div class="flex items-center gap-3">
-                                    <div class="w-3 h-3 rounded-full" :class="port.status === 'Available' ? 'bg-emerald-400' : 'bg-red-500'"></div>
+                                    <div class="w-3 h-3 rounded-full" :class="port.status === 'available' ? 'bg-emerald-400' : (port.status === 'maintenance' ? 'bg-amber-400' : 'bg-red-500')"></div>
                                     <div>
                                         <p class="text-xs font-bold text-white" x-text="port.name"></p>
                                         <p class="text-[11px] text-gray-400" x-text="port.type + ' • ' + port.power"></p>
                                     </div>
                                 </div>
                                 <span class="text-[10px] font-bold px-2 py-1 rounded"
-                                    :class="port.status === 'Available' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-red-500/20 text-red-400'"
-                                    x-text="port.status === 'Available' ? 'Tersedia' : 'Sedang Dipakai'">
+                                    :class="port.status === 'available' ? 'bg-emerald-500/20 text-emerald-400' : (port.status === 'maintenance' ? 'bg-amber-500/20 text-amber-300' : 'bg-red-500/20 text-red-400')"
+                                    x-text="port.status === 'available' ? 'Tersedia' : (port.status === 'maintenance' ? 'Perawatan' : 'Sedang Dipakai')">
                                 </span>
                             </div>
                         </template>
                     </div>
                 </div>
 
-                <div class="flex gap-2 pt-2">
-                    <button @click="showStationModal = false" class="w-1/2 bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs font-bold py-3 rounded-xl border border-gray-700">
+                <form method="POST" action="{{ route('charging-sessions.start') }}" class="flex gap-2 pt-2">
+                    @csrf
+                    <input type="hidden" name="charging_port_id" :value="selectedPort?.id">
+                    <button type="button" @click="showStationModal = false" class="w-1/2 bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs font-bold py-3 rounded-xl border border-gray-700">
                         Batal
                     </button>
-                    <button @click="confirmStartCharging()" :disabled="!selectedPort"
+                    <button type="submit" :disabled="!selectedPort || !canStart"
                         class="w-1/2 bg-emerald-500 hover:bg-emerald-600 disabled:bg-gray-700 disabled:cursor-not-allowed text-white text-xs font-bold py-3 rounded-xl shadow transition">
                         ⚡ Hubungkan & Mulai
                     </button>
-                </div>
+                </form>
             </div>
         </div>
 
@@ -235,38 +244,43 @@
             </div>
         </div>
 
-        <!-- 7. MODAL INVOICE / PEMBAYARAN -->
-        <div x-show="showPaymentModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4" x-cloak>
-            <div class="bg-gray-900 text-white rounded-2xl max-w-md w-full p-6 border border-gray-800 shadow-2xl space-y-4">
-                <div class="text-center">
-                    <div class="w-12 h-12 bg-emerald-500/20 text-emerald-400 rounded-full flex items-center justify-center mx-auto mb-2 text-2xl font-bold">✓</div>
-                    <h3 class="text-lg font-bold">Rincian Pembayaran</h3>
-                    <p class="text-xs text-gray-400" x-text="selectedStation?.name + ' (' + selectedPort?.name + ')'"></p>
-                </div>
-
-                <div class="bg-gray-800/80 p-4 rounded-xl space-y-2 text-xs border border-gray-700">
-                    <div class="flex justify-between text-gray-400"><span>Baterai Akhir</span><span class="text-emerald-400 font-mono font-bold" x-text="battery + '%'"></span></div>
-                    <div class="flex justify-between text-gray-400"><span>Total Energi Terisi</span><span class="text-white font-mono font-bold" x-text="energy.toFixed(2) + ' kWh'"></span></div>
-                    <div class="flex justify-between text-gray-400"><span>Biaya Listrik</span><span class="text-white font-mono" x-text="'Rp ' + cost.toLocaleString('id-ID')"></span></div>
-                    <div class="flex justify-between text-gray-400"><span>Biaya Layanan Admin</span><span class="text-white font-mono">Rp 2.500</span></div>
-                    <hr class="border-gray-700 my-1">
-                    <div class="flex justify-between text-sm font-bold text-emerald-400"><span>Total Tagihan</span><span class="font-mono" x-text="'Rp ' + (cost + 2500).toLocaleString('id-ID')"></span></div>
-                </div>
-
-                <div>
-                    <label class="text-xs text-gray-400 block mb-1 font-semibold">Pilih Metode Pembayaran</label>
-                    <select class="w-full bg-gray-800 border border-gray-700 rounded-xl text-xs py-2.5 px-3 text-white focus:ring-emerald-500">
-                        <option>QRIS (GoPay / ShopeePay / OVO / Dana)</option>
-                        <option>Virtual Account BCA / Mandiri</option>
-                        <option>Kartu Kredit / Debit</option>
-                    </select>
-                </div>
-
-                <div class="flex gap-2 pt-2">
-                    <button @click="showPaymentModal = false" class="w-1/2 bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs font-bold py-3 rounded-xl border border-gray-700">Batal</button>
-                    <button @click="payNow()" class="w-1/2 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold py-3 rounded-xl shadow">Bayar Sekarang</button>
-                </div>
+        <div class="bg-white p-5 rounded-2xl shadow-lg border border-gray-200">
+            <h3 class="text-lg font-bold text-gray-900 mb-4">🧾 Riwayat Charging dan Tagihan</h3>
+            <div class="space-y-3">
+                @forelse ($recentSessions as $session)
+                    <div class="rounded-xl border border-gray-200 bg-gray-50 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <div>
+                            <p class="font-bold text-gray-900">{{ $session->station->name }} · {{ $session->port->name }}</p>
+                            <p class="text-xs text-gray-500">
+                                {{ $session->started_at->format('d M Y H:i') }}
+                                @if ($session->ended_at) – {{ $session->ended_at->format('H:i') }} @endif
+                                · {{ number_format($session->energy_kwh, 2, ',', '.') }} kWh
+                            </p>
+                            <p class="text-sm font-semibold text-emerald-700">Rp {{ number_format($session->total_cost, 0, ',', '.') }}</p>
+                        </div>
+                        <div class="flex items-center gap-3">
+                            <span class="rounded-full px-3 py-1 text-xs font-bold {{ $session->status === 'active' ? 'bg-blue-100 text-blue-800' : ($session->payment?->status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800') }}">
+                                {{ $session->status === 'active' ? 'Berlangsung' : ($session->payment?->status === 'paid' ? 'Lunas' : 'Menunggu pembayaran') }}
+                            </span>
+                            @if ($session->status === 'completed' && $session->payment?->status !== 'paid')
+                                <form method="POST" action="{{ route('charging-sessions.pay', $session) }}" class="flex items-center gap-2">
+                                    @csrf
+                                    <select name="method" class="rounded-lg border-gray-300 text-xs">
+                                        <option value="qris">QRIS</option>
+                                        <option value="virtual_account">Virtual Account</option>
+                                        <option value="wallet">Dompet digital</option>
+                                        <option value="card">Kartu</option>
+                                    </select>
+                                    <button class="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-white">Bayar demo</button>
+                                </form>
+                            @endif
+                        </div>
+                    </div>
+                @empty
+                    <p class="text-sm text-gray-500">Belum ada sesi charging.</p>
+                @endforelse
             </div>
+            <p class="mt-4 text-xs text-gray-500">Pembayaran saat ini hanya dicatat sebagai simulasi lokal. Belum terhubung ke penyedia pembayaran.</p>
         </div>
 
     </div>
@@ -290,57 +304,23 @@
                 timer: null,
                 map: null,
                 mapFull: null,
+                clock: Date.now(),
+                canStart: @js((bool) $vehicle && ! $activeSession && $vehicle->battery_percent < 100),
 
                 // Dummy Data Stasiun & Port Yogyakarta (UI Only)
-                stations: [
-                    {
-                        id: 1,
-                        name: 'EV Station Malioboro Utama',
-                        address: 'Jl. Malioboro No. 12, Sosromenduran, Yogyakarta',
-                        price: 2467,
-                        rating: 4.8,
-                        availablePorts: 3,
-                        totalPorts: 4,
-                        lat: -7.7956,
-                        lng: 110.3695,
-                        ports: [
-                            { id: 101, name: 'Port #01 (Ultra Fast)', type: 'CCS2 (DC)', power: '50 kW', status: 'Available' },
-                            { id: 102, name: 'Port #02 (Fast Charge)', type: 'CCS2 (DC)', power: '50 kW', status: 'Available' },
-                            { id: 103, name: 'Port #03 (Standard)', type: 'Type 2 (AC)', power: '22 kW', status: 'Available' },
-                            { id: 104, name: 'Port #04 (Fast Charge)', type: 'CCS2 (DC)', power: '50 kW', status: 'Occupied' },
-                        ]
-                    },
-                    {
-                        id: 2,
-                        name: 'Charging Hub Sleman City Hall',
-                        address: 'Jl. Magelang Km 9, Sleman, Yogyakarta',
-                        price: 2200,
-                        rating: 4.6,
-                        availablePorts: 2,
-                        totalPorts: 2,
-                        lat: -7.7212,
-                        lng: 110.3600,
-                        ports: [
-                            { id: 201, name: 'Port #01 (AC Medium)', type: 'Type 2 (AC)', power: '22 kW', status: 'Available' },
-                            { id: 202, name: 'Port #02 (AC Medium)', type: 'Type 2 (AC)', power: '22 kW', status: 'Available' },
-                        ]
-                    },
-                    {
-                        id: 3,
-                        name: 'SPKLU UGM Kampus Terpadu',
-                        address: 'Bulaksumur, Caturtunggal, Sleman, Yogyakarta',
-                        price: 2467,
-                        rating: 4.9,
-                        availablePorts: 0,
-                        totalPorts: 2,
-                        lat: -7.7705,
-                        lng: 110.3775,
-                        ports: [
-                            { id: 301, name: 'Port #01 (Fast Charge)', type: 'CCS2 (DC)', power: '50 kW', status: 'Occupied' },
-                            { id: 302, name: 'Port #02 (Fast Charge)', type: 'CCS2 (DC)', power: '50 kW', status: 'Occupied' },
-                        ]
-                    }
-                ],
+                stations: @js($stationData),
+                activeSession: @js($activeSession ? [
+                    'id' => $activeSession->id,
+                    'station' => $activeSession->station->name,
+                    'port' => $activeSession->port->name,
+                    'type' => $activeSession->port->type,
+                    'power' => $activeSession->port->power,
+                    'startedAt' => $activeSession->started_at->toIso8601String(),
+                    'price' => $activeSession->station->price_per_kwh,
+                    'capacity' => $activeSession->vehicle->battery_capacity_kwh,
+                    'battery' => $activeSession->vehicle->battery_percent,
+                    'range' => $activeSession->vehicle->range_km,
+                ] : null),
 
                 initMap() {
                     this.$nextTick(() => {
@@ -363,8 +343,19 @@
 
                         // Marker dengan Interaktivitas Modal
                         this.stations.forEach(st => {
-                            let marker = L.marker([st.lat, st.lng]).addTo(this.map);
-                            marker.bindPopup(`<b>${st.name}</b><br>${st.availablePorts} Port Tersedia<br><button onclick="window.triggerStationModal(${st.id})" style="background:#10b981;color:white;border:none;padding:3px 8px;border-radius:6px;font-size:11px;margin-top:5px;cursor:pointer;">Pilih Stasiun</button>`);
+                            const marker = L.marker([st.lat, st.lng]).addTo(this.map);
+                            const popup = document.createElement('div');
+                            const title = document.createElement('strong');
+                            title.textContent = st.name;
+                            const availability = document.createElement('p');
+                            availability.textContent = `${st.availablePorts} port tersedia`;
+                            const button = document.createElement('button');
+                            button.type = 'button';
+                            button.textContent = 'Pilih stasiun';
+                            button.className = 'rounded bg-emerald-500 px-2 py-1 text-white';
+                            button.addEventListener('click', () => this.openStationModal(st));
+                            popup.append(title, availability, button);
+                            marker.bindPopup(popup);
                         });
 
                         setTimeout(() => { this.map.invalidateSize(); }, 500);
@@ -375,6 +366,10 @@
                         let st = this.stations.find(s => s.id === id);
                         if (st) this.openStationModal(st);
                     };
+
+                    if (this.activeSession) {
+                        this.timer = setInterval(() => { this.clock = Date.now(); }, 1000);
+                    }
                 },
 
                 toggleFullscreenMap() {
@@ -388,7 +383,9 @@
                                 });
                                 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(this.mapFull);
                                 this.stations.forEach(st => {
-                                    L.marker([st.lat, st.lng]).addTo(this.mapFull).bindPopup(`<b>${st.name}</b>`);
+                                    const popup = document.createElement('div');
+                                    popup.textContent = `${st.name} • ${st.availablePorts} port tersedia`;
+                                    L.marker([st.lat, st.lng]).addTo(this.mapFull).bindPopup(popup);
                                 });
                             }
                             setTimeout(() => { this.mapFull.invalidateSize(); }, 300);
@@ -398,50 +395,35 @@
 
                 openStationModal(station) {
                     this.selectedStation = station;
-                    this.selectedPort = station.ports.find(p => p.status === 'Available') || null;
+                    this.selectedPort = station.ports.find(p => p.status === 'available') || null;
                     this.showStationModal = true;
                 },
 
-                confirmStartCharging() {
-                    if (!this.selectedPort) {
-                        alert('Silakan pilih port charger terlebih dahulu!');
-                        return;
-                    }
-                    this.showStationModal = false;
-                    this.isCharging = true;
-                    this.energy = 0.00;
-                    this.cost = 0;
-
-                    if (this.timer) clearInterval(this.timer);
-
-                    // Simulasi Telemetri Berjalan
-                    this.timer = setInterval(() => {
-                        if (this.battery < 100) {
-                            this.battery += 1;
-                            this.energy += 0.35;
-                            this.cost += Math.round(0.35 * this.selectedStation.price);
-                            this.rangeKm = Math.round((this.battery / 100) * 480);
-                        } else {
-                            this.stopCharging();
-                        }
-                    }, 2000);
+                estimatedEnergy() {
+                    if (!this.activeSession) return 0;
+                    const seconds = Math.max(0, (this.clock - new Date(this.activeSession.startedAt).getTime()) / 1000);
+                    const power = parseFloat(this.activeSession.power) || 0;
+                    const remaining = this.activeSession.capacity * (100 - this.activeSession.battery) / 100;
+                    return Math.min(remaining, power * seconds / 3600);
                 },
 
-                stopCharging() {
-                    if (this.timer) clearInterval(this.timer);
-                    this.isCharging = false;
-                    this.showPaymentModal = true;
+                estimatedCost() {
+                    return Math.round(this.estimatedEnergy() * (this.activeSession?.price || 0));
                 },
 
-                payNow() {
-                    alert('Pembayaran Berhasil! Resi transaksi telah disimpan.');
-                    this.showPaymentModal = false;
-                    this.battery = 30;
-                    this.energy = 0;
-                    this.cost = 0;
-                    this.rangeKm = 144;
-                    this.selectedPort = null;
-                }
+                estimatedBattery() {
+                    if (!this.activeSession) return 0;
+                    return Math.min(100, this.activeSession.battery + (this.estimatedEnergy() / this.activeSession.capacity * 100));
+                },
+
+                estimatedRange() {
+                    if (!this.activeSession) return 0;
+                    const initialRatio = this.activeSession.battery > 0
+                        ? this.activeSession.range / this.activeSession.battery
+                        : 4.8;
+                    return Math.round(this.estimatedBattery() * initialRatio);
+                },
+
             }
         }
     </script>
