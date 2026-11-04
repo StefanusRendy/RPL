@@ -6,6 +6,7 @@ use App\Models\ChargingStation;
 use App\Models\ChargingPort;
 use App\Models\ChargingSession;
 use App\Models\User;
+use App\Models\Wallet;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
@@ -14,9 +15,30 @@ use Illuminate\View\View;
 
 class DashboardController extends Controller
 {
-    public function index(): View
+    public function index(Request $request): View
     {
         $user = auth()->user();
+
+        // Tracking is limited to vehicles owned by the signed-in driver.
+        $trackingPlate = strtoupper(preg_replace('/[^A-Z0-9]/i', '', (string) $request->query('plate_number', '')));
+        $trackingVehicle = null;
+        $trackingSessions = collect();
+
+        if ($trackingPlate !== '') {
+            $trackingVehicle = $user->vehicles()->get()->first(function ($vehicle) use ($trackingPlate) {
+                $storedPlate = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $vehicle->plate_number));
+
+                return $storedPlate === $trackingPlate;
+            });
+
+            if ($trackingVehicle) {
+                $trackingSessions = $trackingVehicle->chargingSessions()
+                    ->with(['station', 'port', 'payment'])
+                    ->latest()
+                    ->take(10)
+                    ->get();
+            }
+        }
 
         $activeSession = $user->chargingSessions()
                 ->with(['station', 'port', 'vehicle'])
@@ -46,10 +68,14 @@ class DashboardController extends Controller
 
         return view('dashboard', [
             'vehicle' => $user->vehicles()->latest()->first(),
+            'trackingPlate' => $request->query('plate_number', ''),
+            'trackingVehicle' => $trackingVehicle,
+            'trackingSessions' => $trackingSessions,
             'stations' => $stations,
             'stationData' => $stationData,
             'activeSession' => $activeSession,
             'recentSessions' => $user->chargingSessions()->with(['station', 'port', 'payment'])->latest()->take(10)->get(),
+            'wallet' => $user->wallet()->firstOrCreate([], ['balance' => 0]),
         ]);
     }
 
@@ -145,23 +171,53 @@ class DashboardController extends Controller
     {
         abort_unless($session->user_id === $request->user()->id, 404);
         $data = $request->validate(['method' => ['required', 'in:qris,virtual_account,card,wallet']]);
+        $result = DB::transaction(function () use ($request, $session, $data) {
+            $lockedSession = ChargingSession::query()->lockForUpdate()->findOrFail($session->id);
 
-        if ($session->status !== 'completed') {
-            return back()->with('error', 'Pembayaran hanya tersedia untuk sesi yang sudah selesai.');
-        }
+            if ($lockedSession->status !== 'completed') {
+                return 'not_completed';
+            }
 
-        $session->load('payment');
-        if ($session->payment && $session->payment->status === 'paid') {
-            return back()->with('error', 'Tagihan sesi ini sudah dibayar.');
-        }
+            if ($lockedSession->payment()->where('status', 'paid')->exists()) {
+                return 'already_paid';
+            }
 
-        $session->payment()->updateOrCreate([], [
-            'method' => $data['method'],
-            'amount' => $session->total_cost,
-            'status' => 'paid',
-            'paid_at' => now(),
-        ]);
+            if ($data['method'] === 'wallet') {
+                $wallet = $request->user()->wallet()->firstOrCreate([], ['balance' => 0]);
+                $wallet = Wallet::query()->lockForUpdate()->findOrFail($wallet->id);
 
-        return redirect()->route('dashboard')->with('success', 'Pembayaran demo berhasil dicatat. Integrasi gateway pembayaran belum digunakan.');
+                if ($wallet->balance < $lockedSession->total_cost) {
+                    return 'insufficient_balance';
+                }
+
+                $newBalance = $wallet->balance - $lockedSession->total_cost;
+                $wallet->update(['balance' => $newBalance]);
+                $wallet->transactions()->create([
+                    'charging_session_id' => $lockedSession->id,
+                    'type' => 'charging_payment',
+                    'amount' => $lockedSession->total_cost,
+                    'balance_after' => $newBalance,
+                    'description' => 'Pembayaran charging · '.$lockedSession->id,
+                ]);
+            }
+
+            $lockedSession->payment()->updateOrCreate([], [
+                'method' => $data['method'],
+                'amount' => $lockedSession->total_cost,
+                'status' => 'paid',
+                'paid_at' => now(),
+            ]);
+
+            return 'paid';
+        });
+
+        return match ($result) {
+            'not_completed' => back()->with('error', 'Pembayaran hanya tersedia untuk sesi yang sudah selesai.'),
+            'already_paid' => back()->with('error', 'Tagihan sesi ini sudah dibayar.'),
+            'insufficient_balance' => back()->with('error', 'Saldo dompet digital tidak cukup. Silakan isi saldo terlebih dahulu.'),
+            default => redirect()->route('dashboard')->with('success', $data['method'] === 'wallet'
+                ? 'Pembayaran berhasil. Saldo dompet digital telah diperbarui.'
+                : 'Pembayaran demo berhasil dicatat. Integrasi gateway pembayaran belum digunakan.'),
+        };
     }
 }

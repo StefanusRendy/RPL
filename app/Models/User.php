@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 #[Fillable(['name', 'email', 'password'])]
 #[Hidden(['password', 'remember_token'])]
@@ -20,6 +21,7 @@ class User extends Authenticatable
 
     public function vehicles(): HasMany { return $this->hasMany(Vehicle::class); }
     public function chargingSessions(): HasMany { return $this->hasMany(ChargingSession::class); }
+    public function wallet(): HasOne { return $this->hasOne(Wallet::class); }
 
     /**
      * Get the attributes that should be cast.

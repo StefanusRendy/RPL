@@ -41,6 +41,85 @@
             <span class="bg-gray-800 text-xs text-gray-300 px-3 py-2 rounded-xl border border-gray-700">{{ $vehicle ? 'Kendaraan Aktif' : 'Belum Terdaftar' }}</span>
         </div>
 
+        <section class="bg-white rounded-2xl p-5 shadow-lg border border-gray-200 space-y-4">
+            <div>
+                <h3 class="text-lg font-bold text-gray-900">🔎 Cek Status Kendaraan</h3>
+                <p class="text-sm text-gray-500 mt-1">Cari status dan riwayat charging kendaraan yang terdaftar di akunmu menggunakan nomor polisi.</p>
+            </div>
+
+            <form method="GET" action="{{ route('dashboard') }}" class="flex flex-col sm:flex-row gap-2">
+                <label for="plate_number" class="sr-only">Nomor polisi kendaraan</label>
+                <input id="plate_number" name="plate_number" type="search" value="{{ $trackingPlate }}"
+                    placeholder="Contoh: AB 1234 XX" autocomplete="off"
+                    class="flex-1 rounded-xl border-gray-300 text-sm focus:border-emerald-500 focus:ring-emerald-500">
+                <button type="submit" class="rounded-xl bg-gray-900 hover:bg-gray-800 px-5 py-2.5 text-sm font-bold text-white transition">
+                    Cari Kendaraan
+                </button>
+            </form>
+
+            @if (trim($trackingPlate) !== '')
+                @if ($trackingVehicle)
+                    <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                            <div>
+                                <p class="font-bold text-gray-900">{{ $trackingVehicle->name }} · {{ $trackingVehicle->plate_number }}</p>
+                                <p class="text-sm text-gray-600">Status:
+                                    @if ($trackingSessions->first()?->status === 'active')
+                                        <span class="font-semibold text-blue-700">Sedang charging</span>
+                                    @elseif ($trackingSessions->isNotEmpty())
+                                        <span class="font-semibold text-emerald-700">Charging terakhir selesai</span>
+                                    @else
+                                        <span class="font-semibold text-gray-700">Belum ada sesi charging</span>
+                                    @endif
+                                </p>
+                            </div>
+                            <span class="text-xs text-gray-500">Status sesi, bukan lokasi GPS kendaraan</span>
+                        </div>
+                    </div>
+
+                    @if ($trackingSessions->isNotEmpty())
+                        <div class="space-y-2">
+                            <h4 class="text-sm font-bold text-gray-800">Sesi Charging Terbaru</h4>
+                            @foreach ($trackingSessions as $trackingSession)
+                                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-xl border border-gray-200 bg-gray-50 p-3">
+                                    <div>
+                                        <p class="text-sm font-semibold text-gray-900">{{ $trackingSession->station->name }} · {{ $trackingSession->port->name }}</p>
+                                        <p class="text-xs text-gray-500">{{ $trackingSession->started_at->format('d M Y H:i') }}
+                                            @if ($trackingSession->ended_at) · {{ number_format($trackingSession->energy_kwh, 2, ',', '.') }} kWh @endif
+                                        </p>
+                                    </div>
+                                    <div class="sm:text-right">
+                                        <p class="text-sm font-bold text-emerald-700">Rp {{ number_format($trackingSession->total_cost, 0, ',', '.') }}</p>
+                                        <p class="text-xs font-semibold {{ $trackingSession->status === 'active' ? 'text-blue-700' : ($trackingSession->payment?->status === 'paid' ? 'text-emerald-700' : 'text-amber-700') }}">
+                                            {{ $trackingSession->status === 'active' ? 'Berlangsung' : ($trackingSession->payment?->status === 'paid' ? 'Lunas' : 'Menunggu pembayaran') }}
+                                        </p>
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
+                    @endif
+                @else
+                    <p class="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm font-medium text-amber-800">
+                        Kendaraan dengan nomor polisi tersebut tidak ditemukan di akunmu.
+                    </p>
+                @endif
+            @endif
+        </section>
+
+        <div class="bg-white rounded-2xl p-5 shadow-lg border border-gray-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div class="flex items-center gap-4">
+                <div class="w-12 h-12 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-2xl">💳</div>
+                <div>
+                    <p class="text-xs text-gray-500 font-semibold">Saldo Dompet Digital</p>
+                    <p class="text-xl font-black text-gray-900">Rp {{ number_format($wallet->balance, 0, ',', '.') }}</p>
+                    <p class="text-xs text-gray-500">Saldo lokal untuk simulasi pembayaran charging</p>
+                </div>
+            </div>
+            <a href="{{ route('wallet.index') }}" class="inline-flex justify-center items-center rounded-xl bg-emerald-500 hover:bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white transition">
+                Kelola Dompet Digital
+            </a>
+        </div>
+
         <!-- 2. WIDGET TELEMETRI & KENDALI CHARGING -->
         
         <!-- STATE A: STANDBY (BELUM MEMILIH STASIUN & PORT) -->
