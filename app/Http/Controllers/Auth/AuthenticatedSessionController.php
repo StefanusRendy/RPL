@@ -24,8 +24,16 @@ class AuthenticatedSessionController extends Controller
      */
     public function store(LoginRequest $request): RedirectResponse
 {
-    // Mode Frontend Prototype: Langsung redirect ke dashboard tanpa cek database/credentials
-    return redirect()->route('dashboard');
+    $request->authenticate();
+    $request->session()->regenerate();
+
+    $user = $request->user();
+
+    return match ($user->peran) {
+        'admin' => redirect()->route('admin.dashboard'),
+        'operator' => redirect()->route('operator.dashboard'),
+        default => redirect()->route('pengemudi.dashboard'),
+    };
 }
 
     /**

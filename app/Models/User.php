@@ -10,12 +10,25 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
-#[Fillable(['name', 'email', 'password'])]
-#[Hidden(['password', 'remember_token'])]
+#[Fillable([
+    'nama',
+    'email',
+    'password',
+    'nomor_telepon',
+    'peran',
+    'status_akun',
+])]
+#[Hidden([
+    'password',
+    'remember_token',
+])]
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable;
+
+    // Menyesuaikan primary key agar membaca id_user, bukan id bawaan
+    protected $primaryKey = 'id_user';
 
     /**
      * Get the attributes that should be cast.

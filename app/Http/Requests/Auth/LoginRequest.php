@@ -28,7 +28,6 @@ class LoginRequest extends FormRequest
     public function rules(): array
     {
         return [
-            // Aturan 'email' dilepas agar bisa menerima Email maupun Nomor HP tanpa error validasi format
             'email' => ['required', 'string'],
             'password' => ['required', 'string'],
         ];
@@ -44,19 +43,25 @@ class LoginRequest extends FormRequest
         $this->ensureIsNotRateLimited();
 
         $loginInput = trim($this->input('email'));
+        $isEmail = filter_var($loginInput, FILTER_VALIDATE_EMAIL) !== false;
+        $normalizedLogin = $isEmail ? Str::lower($loginInput) : $loginInput;
+        $fieldType = $isEmail ? 'email' : 'nomor_telepon';
 
-        // Cek secara otomatis apakah input berupa email atau nomor telepon
-        $fieldType = filter_var($loginInput, FILTER_VALIDATE_EMAIL) ? 'email' : 'phone_number';
+        $role = match (true) {
+            ! $isEmail => 'pengemudi',
+            Str::endsWith($normalizedLogin, '@admin.com') => 'admin',
+            Str::endsWith($normalizedLogin, '@operator.com') => 'operator',
+            default => 'pengemudi',
+        };
 
         $credentials = [
-            $fieldType => $loginInput,
+            $fieldType => $normalizedLogin,
             'password' => $this->input('password'),
+            'status_akun' => 'aktif',
+            'peran' => $role,
         ];
 
-        // Jika login biasa gagal, coba autentikasi standar dengan field email
-        if (! Auth::attempt($credentials, $this->boolean('remember')) && 
-            ! Auth::attempt(['email' => $loginInput, 'password' => $this->input('password')], $this->boolean('remember'))) {
-            
+        if (! Auth::attempt($credentials, $this->boolean('remember'))) {
             RateLimiter::hit($this->throttleKey());
 
             throw ValidationException::withMessages([

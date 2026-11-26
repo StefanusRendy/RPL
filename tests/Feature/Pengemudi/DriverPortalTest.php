@@ -1,0 +1,177 @@
+<?php
+
+use App\Models\User;
+use App\Models\Vehicle;
+
+test('driver can record a payment selection in payment history', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user);
+
+    $this->get(route('pengemudi.dashboard'))
+        ->assertOk()
+        ->assertSee('Belum ada kendaraan');
+    $this->get(route('pengemudi.riwayat'))->assertOk();
+    $this->get(route('pengemudi.profile.edit'))->assertOk();
+
+    $this->post(route('pengemudi.charging.finish'), [
+        'station' => 'SPKLU PLN UGM Bulaksumur',
+        'charger' => 'UGM-CCS2-01',
+        'energy_kwh' => 14.2,
+    ])
+        ->assertRedirect(route('pengemudi.payment'));
+
+    $this->get(route('pengemudi.payment'))
+        ->assertOk()
+        ->assertSee('Pilih metode pembayaran')
+        ->assertSee('Catat transaksi')
+        ->assertDontSee('8808 1234 5678 9012')
+        ->assertDontSee('DEMO')
+        ->assertSee('SPKLU PLN UGM Bulaksumur')
+        ->assertSee('14,2 kWh');
+
+    $this->post(route('pengemudi.payment.complete'), [
+        'method' => 'va',
+        'provider' => 'BRI',
+    ])->assertRedirect(route('pengemudi.riwayat'))
+        ->assertSessionHas('payment_recorded');
+
+    $this->get(route('pengemudi.riwayat'))
+        ->assertOk()
+        ->assertSee('BRI')
+        ->assertSee('Tercatat')
+        ->assertSee('EVCH-')
+        ->assertDontSee('berhasil (simulasi)')
+        ->assertDontSee('DEMO-');
+});
+
+test('payment history rejects a provider that does not match the selected method', function () {
+    $this->actingAs(User::factory()->create())
+        ->post(route('pengemudi.charging.finish'), [
+            'station' => 'SPKLU PLN Malioboro Utama',
+            'charger' => 'MAL-CCS2-01',
+            'energy_kwh' => 13,
+        ]);
+
+    $this->get(route('pengemudi.payment'))->assertOk();
+
+    $this->post(route('pengemudi.payment.complete'), [
+        'method' => 'va',
+        'provider' => 'GoPay',
+    ])->assertSessionHasErrors('provider');
+});
+
+test('driver can record QRIS and e-wallet selections in history', function () {
+    $this->actingAs(User::factory()->create());
+
+    foreach ([
+        ['method' => 'qris'],
+        ['method' => 'ewallet', 'provider' => 'DANA'],
+    ] as $payment) {
+        $this->post(route('pengemudi.charging.finish'), [
+            'station' => 'SPKLU PLN UGM Bulaksumur',
+            'charger' => 'UGM-CCS2-01',
+            'energy_kwh' => 13.5,
+        ])->assertRedirect(route('pengemudi.payment'));
+
+        $this->post(route('pengemudi.payment.complete'), $payment)
+            ->assertRedirect(route('pengemudi.riwayat'));
+    }
+
+    $this->get(route('pengemudi.riwayat'))
+        ->assertOk()
+        ->assertSee('QRIS')
+        ->assertSee('DANA')
+        ->assertSee('Tercatat');
+});
+
+test('dashboard shows the authenticated driver vehicle', function () {
+    $user = User::factory()->create();
+
+    Vehicle::create([
+        'id_user' => $user->id_user,
+        'merek' => 'Hyundai',
+        'model' => 'Ioniq 5',
+        'nomor_polisi' => 'AB 1234 XX',
+        'tipe_konektor' => 'CCS2',
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('pengemudi.dashboard'))
+        ->assertOk()
+        ->assertSee('Hyundai Ioniq 5')
+        ->assertSee('AB 1234 XX')
+        ->assertSee('CCS2')
+        ->assertDontSee('350 kW DC');
+});
+
+test('legacy simulated payment history is not presented as verified', function () {
+    $driver = User::factory()->create();
+
+    $this->actingAs($driver)->withSession([
+        'pengemudi.payment_history' => [[
+            'invoice' => 'DEMO-20261117-ABCD',
+            'station' => 'SPKLU PLN UGM Bulaksumur',
+            'charger' => 'Port 1 · CCS2 Fast',
+            'paid_at' => now()->toIso8601String(),
+            'energy_kwh' => 10,
+            'amount' => 24670,
+            'method' => 'va',
+            'provider' => 'BRI',
+            'status' => 'berhasil (simulasi)',
+        ]],
+    ])->get(route('pengemudi.riwayat'))
+        ->assertOk()
+        ->assertSee('EVCH-20261117-ABCD')
+        ->assertSee('Tercatat')
+        ->assertDontSee('DEMO')
+        ->assertDontSee('simulasi');
+});
+
+test('driver cannot start charging through a connector unsupported by their vehicle', function () {
+    $driver = User::factory()->create();
+    Vehicle::create([
+        'id_user' => $driver->id_user,
+        'merek' => 'Hyundai',
+        'model' => 'Ioniq 5',
+        'nomor_polisi' => 'AB 1234 EV',
+        'tipe_konektor' => 'CCS2',
+    ]);
+
+    $this->actingAs($driver)
+        ->post(route('pengemudi.charging.finish'), [
+            'station' => 'SPKLU Area Gejayan',
+            'charger' => 'GJY-CHD-02',
+            'energy_kwh' => 10,
+        ])
+        ->assertSessionHasErrors('charger');
+});
+
+test('CCS2 vehicle can use a Type 2 port for AC charging', function () {
+    $driver = User::factory()->create();
+    Vehicle::create([
+        'id_user' => $driver->id_user,
+        'merek' => 'Hyundai',
+        'model' => 'Ioniq 5',
+        'nomor_polisi' => 'AB 1234 EV',
+        'tipe_konektor' => 'CCS2',
+    ]);
+
+    $this->actingAs($driver)
+        ->post(route('pengemudi.charging.finish'), [
+            'station' => 'SPKLU Area Kotabaru',
+            'charger' => 'KTB-T2-02',
+            'energy_kwh' => 10,
+        ])
+        ->assertRedirect(route('pengemudi.payment'));
+
+    expect(session('pengemudi.checkout.charger'))->toBe('Port 2 · Type 2');
+});
+
+test('dashboard includes the expanded connector-aware station list', function () {
+    $this->actingAs(User::factory()->create())
+        ->get(route('pengemudi.dashboard'))
+        ->assertOk()
+        ->assertSee('SPKLU Area Godean')
+        ->assertSee('CHAdeMO');
+});

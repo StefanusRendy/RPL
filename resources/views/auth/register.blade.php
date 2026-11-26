@@ -1,24 +1,37 @@
 <x-guest-layout>
-    <form method="POST" action="{{ route('register') }}">
-        @csrf
-
-        <!-- Name -->
-        <div>
-            <x-input-label for="name" :value="__('Name')" />
-            <x-text-input id="name" class="block mt-1 w-full" type="text" name="name" :value="old('name')" required autofocus autocomplete="name" />
-            <x-input-error :messages="$errors->get('name')" class="mt-2" />
+    <section class="mx-auto w-full max-w-xl overflow-hidden rounded-[2rem] border border-white/10 bg-white shadow-2xl shadow-black/30">
+        <div class="bg-gradient-to-br from-slate-900 to-emerald-950 px-6 py-7 text-center text-white sm:px-10">
+            <a href="{{ url('/') }}" class="mx-auto inline-flex items-center gap-3">
+                <span class="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-300/30 bg-emerald-300/10 text-xl text-emerald-300">⚡</span>
+                <span class="text-lg font-extrabold tracking-wide">EVChargeHub</span>
+            </a>
+            <h1 class="mt-5 text-2xl font-extrabold">Buat akun pengemudi</h1>
+            <p class="mt-1 text-sm text-slate-300">Daftar untuk mulai menggunakan layanan pengisian EV.</p>
         </div>
 
-        <!-- Email Address -->
+        <form method="POST" action="{{ route('register') }}" class="space-y-4 p-6 sm:p-8">
+        @csrf
+
+        <div>
+            <x-input-label for="nama" value="Nama lengkap" />
+            <x-text-input id="nama" class="mt-1 block w-full" type="text" name="nama" :value="old('nama')" required autofocus autocomplete="name" />
+            <x-input-error :messages="$errors->get('nama')" class="mt-2" />
+        </div>
+
         <div class="mt-4">
-            <x-input-label for="email" :value="__('Email')" />
+            <x-input-label for="email" value="Email" />
             <x-text-input id="email" class="block mt-1 w-full" type="email" name="email" :value="old('email')" required autocomplete="username" />
             <x-input-error :messages="$errors->get('email')" class="mt-2" />
         </div>
 
-        <!-- Password -->
         <div class="mt-4">
-            <x-input-label for="password" :value="__('Password')" />
+            <x-input-label for="nomor_telepon" value="Nomor telepon (opsional)" />
+            <x-text-input id="nomor_telepon" class="mt-1 block w-full" type="tel" name="nomor_telepon" :value="old('nomor_telepon')" autocomplete="tel" />
+            <x-input-error :messages="$errors->get('nomor_telepon')" class="mt-2" />
+        </div>
+
+        <div class="mt-4">
+            <x-input-label for="password" value="Kata sandi" />
 
             <x-text-input id="password" class="block mt-1 w-full"
                             type="password"
@@ -28,9 +41,8 @@
             <x-input-error :messages="$errors->get('password')" class="mt-2" />
         </div>
 
-        <!-- Confirm Password -->
         <div class="mt-4">
-            <x-input-label for="password_confirmation" :value="__('Confirm Password')" />
+            <x-input-label for="password_confirmation" value="Konfirmasi kata sandi" />
 
             <x-text-input id="password_confirmation" class="block mt-1 w-full"
                             type="password"
@@ -39,14 +51,15 @@
             <x-input-error :messages="$errors->get('password_confirmation')" class="mt-2" />
         </div>
 
-        <div class="flex items-center justify-end mt-4">
-            <a class="underline text-sm text-gray-600 hover:text-gray-900 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500" href="{{ route('login') }}">
-                {{ __('Already registered?') }}
+        <div class="flex flex-col-reverse items-center justify-between gap-4 pt-2 sm:flex-row">
+            <a class="text-sm font-semibold text-slate-600 hover:text-emerald-700" href="{{ route('login') }}">
+                Sudah punya akun? Masuk
             </a>
 
             <x-primary-button class="ms-4">
-                {{ __('Register') }}
+                Daftar
             </x-primary-button>
         </div>
-    </form>
+        </form>
+    </section>
 </x-guest-layout>
