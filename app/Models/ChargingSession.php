@@ -8,11 +8,56 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class ChargingSession extends Model
 {
-    protected $fillable = ['user_id', 'vehicle_id', 'charging_station_id', 'charging_port_id', 'started_at', 'ended_at', 'energy_kwh', 'total_cost', 'status'];
-    protected $casts = ['started_at' => 'datetime', 'ended_at' => 'datetime', 'energy_kwh' => 'float', 'total_cost' => 'integer'];
-    public function user(): BelongsTo { return $this->belongsTo(User::class); }
-    public function vehicle(): BelongsTo { return $this->belongsTo(Vehicle::class); }
-    public function station(): BelongsTo { return $this->belongsTo(ChargingStation::class, 'charging_station_id'); }
-    public function port(): BelongsTo { return $this->belongsTo(ChargingPort::class, 'charging_port_id'); }
-    public function payment(): HasOne { return $this->hasOne(Payment::class); }
+    protected $table = 'charging_sessions';
+
+    protected $primaryKey = 'id_session';
+
+    protected $fillable = [
+        'id_user',
+        'id_charger',
+        'id_vehicle',
+        'id_tariff',
+        'waktu_mulai',
+        'waktu_selesai',
+        'energi_kwh',
+        'target_energi_kwh',
+        'total_biaya',
+        'status',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'waktu_mulai' => 'datetime',
+            'waktu_selesai' => 'datetime',
+            'energi_kwh' => 'float',
+            'target_energi_kwh' => 'float',
+            'total_biaya' => 'float',
+        ];
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'id_user', 'id_user');
+    }
+
+    public function charger(): BelongsTo
+    {
+        return $this->belongsTo(Charger::class, 'id_charger', 'id_charger');
+    }
+
+    public function vehicle(): BelongsTo
+    {
+        return $this->belongsTo(Vehicle::class, 'id_vehicle', 'id_vehicle');
+    }
+
+    public function tariff(): BelongsTo
+    {
+        return $this->belongsTo(Tariff::class, 'id_tariff', 'id_tariff');
+    }
+
+    public function payment(): HasOne
+    {
+        return $this->hasOne(Payment::class, 'id_session', 'id_session');
+    }
 }

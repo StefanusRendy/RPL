@@ -1,9 +1,10 @@
 <?php
 
-use App\Models\ChargingPort;
+use App\Models\Charger;
 use App\Models\ChargingSession;
-use App\Models\ChargingStation;
+use App\Models\Location;
 use App\Models\Payment;
+use App\Models\Tariff;
 use App\Models\User;
 use App\Models\Vehicle;
 
@@ -11,123 +12,307 @@ function makeChargingDriverFixture(array $overrides = []): array
 {
     $user = User::factory()->create();
     $vehicle = Vehicle::create(array_merge([
-        'user_id' => $user->id,
-        'name' => 'Test EV',
-        'plate_number' => 'AB 1111 XX',
-        'compatible_port' => 'CCS2 Fast Charging',
-        'battery_percent' => 30,
-        'battery_capacity_kwh' => 60,
-        'range_km' => 180,
+        'id_user' => $user->id_user,
+        'merek' => 'Test',
+        'model' => 'EV',
+        'nomor_polisi' => 'AB 1111 XX',
+        'tipe_konektor' => 'CCS2',
     ], $overrides['vehicle'] ?? []));
-    $station = ChargingStation::create([
-        'name' => 'Stasiun Pengujian',
-        'address' => 'Yogyakarta',
+    $location = Location::create([
+        'nama_lokasi' => 'Stasiun Pengujian',
+        'alamat' => 'Yogyakarta',
         'latitude' => -7.7956,
         'longitude' => 110.3695,
-        'rating' => 4.8,
-        'price_per_kwh' => 2500,
+        'jam_operasional' => '24 Jam',
+        'status' => 'buka',
     ]);
-    $port = ChargingPort::create(array_merge([
-        'charging_station_id' => $station->id,
-        'name' => 'Port CCS2',
-        'type' => 'CCS2 (DC)',
-        'power' => '50 kW',
-        'status' => 'available',
-    ], $overrides['port'] ?? []));
+    $charger = Charger::create(array_merge([
+        'id_locations' => $location->id_locations,
+        'kode_perangkat' => 'TEST-CCS2',
+        'tipe_konektor' => 'CCS2',
+        'daya_kw' => 50,
+        'status' => 'tersedia',
+    ], $overrides['charger'] ?? []));
+    $tariff = Tariff::create([
+        'id_locations' => $location->id_locations,
+        'harga_per_kwh' => 2500,
+        'biaya_minimum' => 0,
+        'biaya_parkir' => 0,
+        'periode_berlaku' => today()->toDateString(),
+    ]);
 
-    return compact('user', 'vehicle', 'station', 'port');
+    return compact('user', 'vehicle', 'location', 'charger', 'tariff');
 }
 
-test('driver can start a session and reserve an available compatible port', function () {
+test('charging session relationships resolve the latest portal foreign keys', function () {
     $fixture = makeChargingDriverFixture();
-
-    $this->actingAs($fixture['user'])
-        ->from(route('dashboard'))
-        ->post(route('charging-sessions.start'), ['charging_port_id' => $fixture['port']->id])
-        ->assertRedirect(route('dashboard'));
-
-    expect(ChargingSession::where('user_id', $fixture['user']->id)->where('status', 'active')->exists())->toBeTrue()
-        ->and($fixture['port']->fresh()->status)->toBe('occupied');
-});
-
-test('driver cannot start charging on an occupied or incompatible port', function () {
-    $fixture = makeChargingDriverFixture(['port' => ['status' => 'occupied']]);
-
-    $this->actingAs($fixture['user'])
-        ->from(route('dashboard'))
-        ->post(route('charging-sessions.start'), ['charging_port_id' => $fixture['port']->id])
-        ->assertSessionHasErrors('charging_port_id');
-
-    $fixture = makeChargingDriverFixture(['port' => ['type' => 'Type 2 (AC)']]);
-    $this->actingAs($fixture['user'])
-        ->from(route('dashboard'))
-        ->post(route('charging-sessions.start'), ['charging_port_id' => $fixture['port']->id])
-        ->assertSessionHasErrors('charging_port_id');
-});
-
-test('driver can stop own session and server saves energy cost battery and released port', function () {
-    $fixture = makeChargingDriverFixture(['port' => ['status' => 'occupied']]);
     $session = ChargingSession::create([
-        'user_id' => $fixture['user']->id,
-        'vehicle_id' => $fixture['vehicle']->id,
-        'charging_station_id' => $fixture['station']->id,
-        'charging_port_id' => $fixture['port']->id,
-        'started_at' => now()->subMinutes(2),
-        'energy_kwh' => 0,
-        'total_cost' => 0,
-        'status' => 'active',
+        'id_user' => $fixture['user']->id_user,
+        'id_charger' => $fixture['charger']->id_charger,
+        'id_vehicle' => $fixture['vehicle']->id_vehicle,
+        'id_tariff' => $fixture['tariff']->id_tariff,
+        'waktu_mulai' => now()->subMinutes(20),
+        'waktu_selesai' => now(),
+        'energi_kwh' => 10,
+        'total_biaya' => 25000,
+        'status' => 'selesai',
+    ]);
+    $payment = Payment::create([
+        'id_session' => $session->id_session,
+        'metode' => 'QRIS',
+        'jumlah' => 25000,
+        'status' => 'berhasil',
+        'waktu_pembayaran' => now(),
+    ]);
+
+    expect($fixture['user']->chargingSessions()->first()->is($session))->toBeTrue()
+        ->and($fixture['vehicle']->chargingSessions()->first()->is($session))->toBeTrue()
+        ->and($session->charger->is($fixture['charger']))->toBeTrue()
+        ->and($session->vehicle->is($fixture['vehicle']))->toBeTrue()
+        ->and($session->tariff->is($fixture['tariff']))->toBeTrue()
+        ->and($session->payment->is($payment))->toBeTrue()
+        ->and($payment->session->is($session))->toBeTrue();
+});
+
+test('driver cannot start a session when a managed charger is unavailable', function () {
+    $fixture = makeChargingDriverFixture([
+        'charger' => ['status' => 'digunakan'],
     ]);
 
     $this->actingAs($fixture['user'])
-        ->post(route('charging-sessions.stop', $session))
-        ->assertRedirect(route('dashboard'));
+        ->postJson(route('pengemudi.charging.start'), [
+            'charger_id' => $fixture['charger']->id_charger,
+            'target_energy_kwh' => 10,
+        ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('charger_id');
 
-    expect($session->fresh()->status)->toBe('completed')
-        ->and($session->fresh()->energy_kwh)->toBeGreaterThan(0)
-        ->and($session->fresh()->total_cost)->toBeGreaterThan(2500)
-        ->and($fixture['port']->fresh()->status)->toBe('available')
-        ->and($fixture['vehicle']->fresh()->battery_percent)->toBeGreaterThan(30);
+    expect(ChargingSession::query()->exists())->toBeFalse()
+        ->and(Payment::query()->exists())->toBeFalse();
 });
 
-test('driver cannot stop or pay another driver session', function () {
+test('faulted chargers remain visible but cannot start new sessions', function () {
+    $fixture = makeChargingDriverFixture();
+    $fixture['charger']->update(['status' => 'rusak']);
+    $maintenanceCharger = Charger::create([
+        'id_locations' => $fixture['location']->id_locations,
+        'kode_perangkat' => 'TEST-MAINTENANCE',
+        'tipe_konektor' => 'CCS2',
+        'daya_kw' => 50,
+        'status' => 'maintenance',
+    ]);
+
+    $dashboard = $this->actingAs($fixture['user'])
+        ->get(route('pengemudi.dashboard'))
+        ->assertOk();
+
+    $dashboard->assertViewHas('stations', function (array $stations) use ($fixture, $maintenanceCharger): bool {
+        $ports = collect($stations)->flatMap(fn (array $station): array => $station['ports']);
+
+        return $ports->contains(fn (array $port): bool => $port['id'] === $fixture['charger']->id_charger && $port['status'] === 'rusak')
+            && $ports->contains(fn (array $port): bool => $port['id'] === $maintenanceCharger->id_charger && $port['status'] === 'maintenance');
+    });
+
+    foreach ([$fixture['charger'], $maintenanceCharger] as $charger) {
+        $this->postJson(route('pengemudi.charging.start'), [
+            'charger_id' => $charger->id_charger,
+            'target_energy_kwh' => 10,
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('charger_id');
+    }
+
+    expect(ChargingSession::query()->exists())->toBeFalse()
+        ->and(Payment::query()->exists())->toBeFalse();
+});
+
+test('driver cannot start a session using an incompatible managed charger', function () {
+    $fixture = makeChargingDriverFixture([
+        'charger' => ['tipe_konektor' => 'CHAdeMO'],
+    ]);
+
+    $this->actingAs($fixture['user'])
+        ->postJson(route('pengemudi.charging.start'), [
+            'charger_id' => $fixture['charger']->id_charger,
+            'target_energy_kwh' => 10,
+        ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('charger_id');
+
+    expect(ChargingSession::query()->exists())->toBeFalse()
+        ->and(Payment::query()->exists())->toBeFalse();
+});
+
+test('payment cannot be completed without a checkout in the drivers session', function () {
+    $fixture = makeChargingDriverFixture();
+
+    $this->actingAs($fixture['user'])
+        ->post(route('pengemudi.payment.complete'), ['method' => 'qris'])
+        ->assertRedirect(route('pengemudi.dashboard'))
+        ->assertSessionHas('status', 'Sesi pembayaran tidak ditemukan. Silakan mulai dari dashboard.');
+
+    expect(ChargingSession::query()->exists())->toBeFalse()
+        ->and(Payment::query()->exists())->toBeFalse();
+});
+
+test('driver can persist simulated charging progress and record a failed payment', function () {
+    $fixture = makeChargingDriverFixture();
+    $operator = User::factory()->create([
+        'peran' => 'operator',
+        'email' => 'charging.operator@operator.com',
+    ]);
+    $fixture['location']->operators()->attach($operator->id_user);
+    $this->travelTo(now()->startOfMinute());
+
+    $start = $this->actingAs($fixture['user'])
+        ->postJson(route('pengemudi.charging.start'), [
+            'charger_id' => $fixture['charger']->id_charger,
+            'target_energy_kwh' => 10,
+        ])
+        ->assertCreated()
+        ->assertJsonPath('station', 'Stasiun Pengujian');
+
+    $sessionId = $start->json('session_id');
+    expect($operator->notifications()->exists())->toBeTrue();
+
+    $this->travel(120)->seconds();
+
+    $this->getJson(route('pengemudi.charging.progress', $sessionId))
+        ->assertOk()
+        ->assertJsonPath('energy_kwh', 1.67)
+        ->assertJsonPath('simulation', true);
+
+    $this->post(route('pengemudi.charging.stop', $sessionId))
+        ->assertRedirect(route('pengemudi.payment'));
+
+    $session = ChargingSession::query()->findOrFail($sessionId);
+    $payment = Payment::query()->where('id_session', $sessionId)->firstOrFail();
+
+    expect($session->status)->toBe('selesai')
+        ->and($session->energi_kwh)->toBe(1.67)
+        ->and($payment->status)->toBe('pending')
+        ->and($fixture['charger']->fresh()->status)->toBe('tersedia');
+
+    $this->get(route('pengemudi.payment'))
+        ->assertOk()
+        ->assertSee('Simulasi lokal untuk demonstrasi');
+
+    $this->post(route('pengemudi.payment.complete'), [
+        'method' => 'va',
+        'provider' => 'BRI',
+        'outcome' => 'failure',
+    ])->assertRedirect(route('pengemudi.riwayat'));
+
+    expect($payment->fresh()->status)->toBe('gagal')
+        ->and($payment->fresh()->metode)->toBe('va:BRI');
+
+    $this->get(route('pengemudi.riwayat'))
+        ->assertOk()
+        ->assertSee('Gagal (simulasi)')
+        ->assertSee('EVCH-');
+
+    $this->actingAs($operator)
+        ->get(route('operator.dashboard'))
+        ->assertOk()
+        ->assertSee('Sesi pengisian baru');
+
+    $notification = $fixture['user']->notifications()->latest()->firstOrFail();
+    $this->actingAs($fixture['user'])
+        ->from(route('pengemudi.dashboard'))
+        ->patch(route('pengemudi.notifications.read', $notification->id))
+        ->assertRedirect(route('pengemudi.dashboard'));
+
+    expect($notification->fresh()->read_at)->not->toBeNull();
+});
+
+test('driver cannot start another session while one is active or read another drivers progress', function () {
     $fixture = makeChargingDriverFixture();
     $otherDriver = User::factory()->create();
-    $session = ChargingSession::create([
-        'user_id' => $fixture['user']->id,
-        'vehicle_id' => $fixture['vehicle']->id,
-        'charging_station_id' => $fixture['station']->id,
-        'charging_port_id' => $fixture['port']->id,
-        'started_at' => now(),
-        'ended_at' => now(),
-        'energy_kwh' => 1,
-        'total_cost' => 5000,
-        'status' => 'completed',
+    Vehicle::create([
+        'id_user' => $otherDriver->id_user,
+        'merek' => 'Other',
+        'model' => 'EV',
+        'nomor_polisi' => 'AB 2222 XX',
+        'tipe_konektor' => 'CCS2',
     ]);
 
-    $this->actingAs($otherDriver)->post(route('charging-sessions.stop', $session))->assertNotFound();
-    $this->actingAs($otherDriver)->post(route('charging-sessions.pay', $session), ['method' => 'qris'])->assertNotFound();
+    $start = $this->actingAs($fixture['user'])
+        ->postJson(route('pengemudi.charging.start'), [
+            'charger_id' => $fixture['charger']->id_charger,
+            'target_energy_kwh' => 10,
+        ])
+        ->assertCreated();
+
+    $sessionId = $start->json('session_id');
+
+    $this->actingAs($otherDriver)
+        ->postJson(route('pengemudi.charging.start'), [
+            'charger_id' => $fixture['charger']->id_charger,
+            'target_energy_kwh' => 10,
+        ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('charger_id');
+
+    $this->getJson(route('pengemudi.charging.progress', $sessionId))
+        ->assertNotFound();
 });
 
-test('completed session payment is stored as a local demo payment', function () {
+test('driver can mark a persistent demo payment as successful', function () {
     $fixture = makeChargingDriverFixture();
-    $session = ChargingSession::create([
-        'user_id' => $fixture['user']->id,
-        'vehicle_id' => $fixture['vehicle']->id,
-        'charging_station_id' => $fixture['station']->id,
-        'charging_port_id' => $fixture['port']->id,
-        'started_at' => now()->subMinute(),
-        'ended_at' => now(),
-        'energy_kwh' => 1.5,
-        'total_cost' => 6250,
-        'status' => 'completed',
-    ]);
 
-    $this->actingAs($fixture['user'])
-        ->post(route('charging-sessions.pay', $session), ['method' => 'qris'])
-        ->assertRedirect(route('dashboard'));
+    $start = $this->actingAs($fixture['user'])
+        ->postJson(route('pengemudi.charging.start'), [
+            'charger_id' => $fixture['charger']->id_charger,
+            'target_energy_kwh' => 1,
+        ])
+        ->assertCreated();
 
-    $payment = Payment::where('charging_session_id', $session->id)->firstOrFail();
-    expect($payment->status)->toBe('paid')
-        ->and($payment->method)->toBe('qris')
-        ->and($payment->amount)->toBe(6250);
+    $sessionId = $start->json('session_id');
+    $this->travel(72)->seconds();
+    $this->post(route('pengemudi.charging.stop', $sessionId))
+        ->assertRedirect(route('pengemudi.payment'));
+
+    $payment = Payment::query()->where('id_session', $sessionId)->firstOrFail();
+    expect($payment->status)->toBe('pending');
+
+    $this->post(route('pengemudi.payment.complete'), [
+        'method' => 'qris',
+        'outcome' => 'success',
+    ])->assertRedirect(route('pengemudi.riwayat'));
+
+    expect($payment->fresh()->status)->toBe('berhasil');
+    $this->get(route('pengemudi.riwayat'))
+        ->assertOk()
+        ->assertSee('Berhasil (simulasi)');
+});
+
+test('driver cannot settle another drivers pending payment', function () {
+    $fixture = makeChargingDriverFixture();
+    $start = $this->actingAs($fixture['user'])
+        ->postJson(route('pengemudi.charging.start'), [
+            'charger_id' => $fixture['charger']->id_charger,
+            'target_energy_kwh' => 1,
+        ])
+        ->assertCreated();
+
+    $sessionId = $start->json('session_id');
+    $this->post(route('pengemudi.charging.stop', $sessionId))
+        ->assertRedirect(route('pengemudi.payment'));
+    $payment = Payment::query()->where('id_session', $sessionId)->firstOrFail();
+
+    $otherDriver = User::factory()->create();
+    $this->actingAs($otherDriver)
+        ->withSession([
+            'pengemudi.checkout' => [
+                'payment_id' => $payment->id_payment,
+                'invoice' => 'EVCH-FOREIGN',
+            ],
+        ])
+        ->post(route('pengemudi.payment.complete'), [
+            'method' => 'qris',
+            'outcome' => 'success',
+        ])
+        ->assertNotFound();
+
+    expect($payment->fresh()->status)->toBe('pending');
 });

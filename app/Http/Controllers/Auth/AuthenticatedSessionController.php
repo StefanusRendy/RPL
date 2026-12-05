@@ -28,7 +28,13 @@ class AuthenticatedSessionController extends Controller
 
         $request->session()->regenerate();
 
-        return redirect()->intended(route('dashboard', absolute: false));
+        $dashboardRoute = match ($request->user()->peran) {
+            'admin' => 'admin.dashboard',
+            'operator' => 'operator.dashboard',
+            default => 'pengemudi.dashboard',
+        };
+
+        return redirect()->to(route($dashboardRoute, absolute: false));
     }
 
     /**
@@ -42,6 +48,6 @@ class AuthenticatedSessionController extends Controller
 
         $request->session()->regenerateToken();
 
-        return redirect('/');
+        return redirect()->route('login');
     }
 }

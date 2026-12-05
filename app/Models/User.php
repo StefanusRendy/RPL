@@ -7,19 +7,45 @@ use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['name', 'email', 'password'])]
-#[Hidden(['password', 'remember_token'])]
+#[Fillable([
+    'nama',
+    'email',
+    'password',
+    'nomor_telepon',
+    'peran',
+    'status_akun',
+])]
+#[Hidden([
+    'password',
+    'remember_token',
+])]
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable;
 
-    public function vehicles(): HasMany { return $this->hasMany(Vehicle::class); }
-    public function chargingSessions(): HasMany { return $this->hasMany(ChargingSession::class); }
+    protected $primaryKey = 'id_user';
+
+    public function vehicles(): HasMany
+    {
+        return $this->hasMany(Vehicle::class, 'id_user', 'id_user');
+    }
+
+    public function chargingSessions(): HasMany
+    {
+        return $this->hasMany(ChargingSession::class, 'id_user', 'id_user');
+    }
+
+    public function locations(): BelongsToMany
+    {
+        return $this->belongsToMany(Location::class, 'operator_location', 'id_user', 'id_locations')
+            ->withTimestamps();
+    }
 
     /**
      * Get the attributes that should be cast.

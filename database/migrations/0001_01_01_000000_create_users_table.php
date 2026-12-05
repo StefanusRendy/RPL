@@ -12,11 +12,14 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('users', function (Blueprint $table) {
-            $table->id();
-            $table->string('name');
+            $table->id('id_user'); // Mengubah primary key bawaan (id) menjadi id_user
+            $table->string('nama'); // Menyesuaikan dari 'name' ke 'nama' sesuai ERD
             $table->string('email')->unique();
             $table->timestamp('email_verified_at')->nullable();
             $table->string('password');
+            $table->string('nomor_telepon', 20)->nullable(); // Tambahan kolom sesuai ERD
+            $table->enum('peran', ['pengemudi', 'operator', 'admin'])->default('pengemudi'); // Tambahan kolom peran
+            $table->enum('status_akun', ['aktif', 'nonaktif', 'suspended'])->default('aktif'); // Tambahan status akun
             $table->rememberToken();
             $table->timestamps();
         });
