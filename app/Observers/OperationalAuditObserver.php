@@ -7,6 +7,7 @@ use App\Models\ChargingSession;
 use App\Models\Payment;
 use App\Models\PaymentHistory;
 use App\Models\Tariff;
+use App\Notifications\ChargingStatusNotification;
 use App\Services\AuditLogger;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
@@ -77,6 +78,10 @@ class OperationalAuditObserver
                 'keterangan' => 'Status pembayaran diperbarui.',
             ]);
         }
+
+        if ($model instanceof Charger && array_key_exists('status', $changes)) {
+            $this->notifyChargerFault($model, $oldValues['status'] ?? null, $newValues['status']);
+        }
     }
 
     public function deleted(Model $model): void
@@ -111,6 +116,39 @@ class OperationalAuditObserver
         );
     }
 
+    private function notifyChargerFault(Charger $charger, ?string $previousStatus, string $status): void
+    {
+        $faultStatuses = ['rusak', 'maintenance'];
+
+        if (in_array($previousStatus, $faultStatuses, true) || ! in_array($status, $faultStatuses, true)) {
+            return;
+        }
+
+        $charger->loadMissing(['location.operators', 'chargingSessions.user']);
+        $message = 'Charger '.$charger->kode_perangkat.' di '.$charger->location->nama_lokasi
+            .' berubah menjadi '.$status.'.';
+
+        foreach ($charger->location->operators as $operator) {
+            if ($operator->peran === 'operator' && $operator->status_akun === 'aktif') {
+                $operator->notify(new ChargingStatusNotification(
+                    'charger.fault',
+                    'Gangguan charger',
+                    $message,
+                    route('operator.chargers.index'),
+                ));
+            }
+        }
+
+        foreach ($charger->chargingSessions()->where('status', 'berlangsung')->with('user')->get() as $session) {
+            $session->user->notify(new ChargingStatusNotification(
+                'charger.fault',
+                'Perhatian: charger bermasalah',
+                $message.' Sesi Anda masih tercatat berlangsung.',
+                route('pengemudi.dashboard'),
+            ));
+        }
+    }
+
     private function sessionFields(): array
     {
         return [
@@ -121,6 +159,7 @@ class OperationalAuditObserver
             'waktu_mulai',
             'waktu_selesai',
             'energi_kwh',
+            'target_energi_kwh',
             'total_biaya',
             'status',
         ];

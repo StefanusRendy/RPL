@@ -7,6 +7,8 @@ use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
@@ -41,5 +43,27 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
         ];
+    }
+
+    public function assignedLocations(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            Location::class,
+            'operator_location',
+            'id_user',
+            'id_locations',
+            'id_user',
+            'id_locations',
+        )->withTimestamps();
+    }
+
+    public function chargingSessions(): HasMany
+    {
+        return $this->hasMany(ChargingSession::class, 'id_user', 'id_user');
+    }
+
+    public function ewalletBalances(): HasMany
+    {
+        return $this->hasMany(EwalletBalance::class, 'id_user', 'id_user');
     }
 }

@@ -32,7 +32,7 @@
             <div class="grid gap-5 sm:grid-cols-2">
                 <div>
                     <label for="harga_per_kwh" class="mb-2 block text-sm font-semibold text-slate-700">Harga energi per kWh (Rp)</label>
-                    <input id="harga_per_kwh" name="harga_per_kwh" type="number" min="0.01" max="99999999.99" step="0.01" required value="{{ old('harga_per_kwh', $tariff->harga_per_kwh) }}" class="w-full rounded-xl border-slate-200 bg-slate-50 p-3 text-sm">
+                    <input id="harga_per_kwh" name="harga_per_kwh" type="number" min="0.01" max="99999999.99" step="0.01" required value="{{ old('harga_per_kwh', $tariff->harga_per_kwh) }}" placeholder="Contoh: 3000" class="w-full rounded-xl border-slate-200 bg-slate-50 p-3 text-sm">
                     @error('harga_per_kwh')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                 </div>
                 <div>
@@ -42,12 +42,12 @@
                 </div>
                 <div>
                     <label for="biaya_minimum" class="mb-2 block text-sm font-semibold text-slate-700">Biaya minimum (Rp)</label>
-                    <input id="biaya_minimum" name="biaya_minimum" type="number" min="0" max="99999999.99" step="0.01" required value="{{ old('biaya_minimum', $tariff->biaya_minimum ?? 0) }}" class="w-full rounded-xl border-slate-200 bg-slate-50 p-3 text-sm">
+                    <input id="biaya_minimum" name="biaya_minimum" type="number" min="0" max="99999999.99" step="0.01" required value="{{ old('biaya_minimum', $tariff->biaya_minimum ?? 0) }}" placeholder="Contoh: 35000" class="w-full rounded-xl border-slate-200 bg-slate-50 p-3 text-sm">
                     @error('biaya_minimum')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                 </div>
                 <div>
                     <label for="biaya_parkir" class="mb-2 block text-sm font-semibold text-slate-700">Biaya parkir (Rp)</label>
-                    <input id="biaya_parkir" name="biaya_parkir" type="number" min="0" max="99999999.99" step="0.01" required value="{{ old('biaya_parkir', $tariff->biaya_parkir ?? 0) }}" class="w-full rounded-xl border-slate-200 bg-slate-50 p-3 text-sm">
+                    <input id="biaya_parkir" name="biaya_parkir" type="number" min="0" max="99999999.99" step="0.01" required value="{{ old('biaya_parkir', $tariff->biaya_parkir ?? 0) }}" placeholder="Contoh: 2000" class="w-full rounded-xl border-slate-200 bg-slate-50 p-3 text-sm">
                     @error('biaya_parkir')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                 </div>
             </div>

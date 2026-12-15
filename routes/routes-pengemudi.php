@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Pengemudi\ChargingSessionController;
 use App\Http\Controllers\Pengemudi\DashboardController;
 use App\Http\Controllers\Pengemudi\DemoPaymentController;
 use App\Http\Controllers\Pengemudi\SupportChatController;
@@ -9,6 +10,13 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware(['auth', 'role:pengemudi'])->group(function () {
     Route::get('/dashboard', DashboardController::class)->name('pengemudi.dashboard');
+
+    Route::post('/charging/sessions', [ChargingSessionController::class, 'start'])
+        ->name('pengemudi.charging.start');
+    Route::get('/charging/sessions/{session}/progress', [ChargingSessionController::class, 'progress'])
+        ->name('pengemudi.charging.progress');
+    Route::post('/charging/sessions/{session}/stop', [ChargingSessionController::class, 'stop'])
+        ->name('pengemudi.charging.stop');
 
     Route::post('/charging/finish', [DemoPaymentController::class, 'finishCharging'])
         ->name('pengemudi.charging.finish');
@@ -36,7 +44,7 @@ Route::middleware(['auth', 'role:pengemudi'])->group(function () {
     Route::put('/kendaraan', [VehicleController::class, 'update'])
         ->name('pengemudi.vehicle.update');
 
-    Route::get('/profile', fn () => view('pengemudi.profil', [
+    Route::get('/profile', fn () => view('Pengemudi.profil', [
         'user' => auth()->user(),
     ]))->name('pengemudi.profile.edit');
 

@@ -10,14 +10,29 @@ use Illuminate\Support\Facades\DB;
 
 function operatorPortalUser(): User
 {
-    return User::factory()->create([
+    $operator = User::factory()->create([
         'peran' => 'operator',
         'email' => 'portal.operator@operator.com',
     ]);
+
+    $location = Location::create([
+        'nama_lokasi' => 'Lokasi Tugas Operator',
+        'alamat' => 'Alamat lokasi tugas',
+        'jam_operasional' => '24 Jam',
+        'status' => 'buka',
+    ]);
+    $operator->assignedLocations()->attach($location->id_locations);
+
+    return $operator;
 }
 
-function createOperatorReportFixture(User $driver, string $suffix, string $sessionStatus = 'selesai', string $chargerStatus = 'rusak'): array
-{
+function createOperatorReportFixture(
+    User $driver,
+    string $suffix,
+    string $sessionStatus = 'selesai',
+    string $chargerStatus = 'rusak',
+    ?User $operator = null,
+): array {
     $now = now();
     $locationId = DB::table('locations')->insertGetId([
         'nama_lokasi' => 'Lokasi '.$suffix,
@@ -27,6 +42,7 @@ function createOperatorReportFixture(User $driver, string $suffix, string $sessi
         'created_at' => $now,
         'updated_at' => $now,
     ], 'id_locations');
+    $operator?->assignedLocations()->attach($locationId);
     $chargerId = DB::table('chargers')->insertGetId([
         'id_locations' => $locationId,
         'kode_perangkat' => 'OP-'.$suffix,
@@ -88,6 +104,25 @@ test('operator can manage locations chargers and tariffs with audit history', fu
     $operator = operatorPortalUser();
 
     $this->actingAs($operator)
+        ->get(route('operator.dashboard'))
+        ->assertOk()
+        ->assertSee('data-notification-button', false)
+        ->assertSee('Beranda operasional')
+        ->assertDontSee('Ringkasan operasional')
+        ->assertDontSee('FR-03')
+        ->assertDontSee('FR-09');
+
+    $this->actingAs($operator)
+        ->get(route('operator.locations.create'))
+        ->assertOk()
+        ->assertSee('id="location-picker"', false)
+        ->assertSee('Pilih titik lokasi pada peta')
+        ->assertSee('placeholder="Contoh: SPKLU Area Sagan"', false)
+        ->assertSee('placeholder="Contoh: -7.7956"', false)
+        ->assertSee('L.map', false)
+        ->assertSee('map.on', false);
+
+    $this->actingAs($operator)
         ->post(route('operator.locations.store'), [
             'nama_lokasi' => 'SPKLU Operator',
             'alamat' => 'Jl. Merdeka No. 10',
@@ -121,10 +156,37 @@ test('operator can manage locations chargers and tariffs with audit history', fu
         ->and(AuditLog::query()->where('action', 'tarif.created')->value('actor_id'))->toBe($operator->id_user);
 });
 
+test('operator can review failed payments and the dashboard alert disappears', function () {
+    $operator = operatorPortalUser();
+    $driver = User::factory()->create();
+    $fixture = createOperatorReportFixture($driver, 'FAILED', 'selesai', 'tersedia', $operator);
+
+    DB::table('payments')
+        ->where('id_payment', $fixture['paymentId'])
+        ->update(['status' => 'gagal']);
+
+    $this->actingAs($operator)
+        ->get(route('operator.dashboard'))
+        ->assertOk()
+        ->assertSee('1 pembayaran gagal atau kedaluwarsa')
+        ->assertSee('Tinjau')
+        ->assertDontSee('Buka laporan');
+
+    $this->get(route('operator.reports.index', [
+        'from' => today()->toDateString(),
+        'until' => today()->toDateString(),
+    ]))->assertOk();
+
+    $this->get(route('operator.dashboard'))
+        ->assertOk()
+        ->assertDontSee('pembayaran gagal atau kedaluwarsa')
+        ->assertDontSee('Tinjau');
+});
+
 test('operator can review usage transactions and device faults with filters and CSV export', function () {
     $operator = operatorPortalUser();
     $driver = User::factory()->create(['nama' => 'Pengemudi Laporan']);
-    $fixture = createOperatorReportFixture($driver, 'REPORT');
+    $fixture = createOperatorReportFixture($driver, 'REPORT', operator: $operator);
 
     $filters = [
         'from' => now()->subDays(3)->toDateString(),
@@ -151,7 +213,7 @@ test('operator can review usage transactions and device faults with filters and 
 test('operator cannot mark a charger available while a charging session is active', function () {
     $operator = operatorPortalUser();
     $driver = User::factory()->create();
-    $fixture = createOperatorReportFixture($driver, 'ACTIVE', 'berlangsung', 'digunakan');
+    $fixture = createOperatorReportFixture($driver, 'ACTIVE', 'berlangsung', 'digunakan', $operator);
 
     $this->actingAs($operator)
         ->put(route('operator.chargers.update', $fixture['chargerId']), [
@@ -169,7 +231,7 @@ test('operator cannot mark a charger available while a charging session is activ
 test('completed sessions are automatically recorded with operator actor and transaction values', function () {
     $operator = operatorPortalUser();
     $driver = User::factory()->create();
-    $fixture = createOperatorReportFixture($driver, 'COMPLETE', 'berlangsung', 'digunakan');
+    $fixture = createOperatorReportFixture($driver, 'COMPLETE', 'berlangsung', 'digunakan', $operator);
 
     $this->actingAs($operator);
 
@@ -233,17 +295,25 @@ test('operator-managed locations and tariffs feed driver checkout and operator r
         ->assertSee('SPKLU Terhubung')
         ->assertDontSee('SPKLU PLN UGM Bulaksumur');
 
-    $this->post(route('pengemudi.charging.finish'), [
-        'station' => 'SPKLU Terhubung',
-        'location_id' => $location->id_locations,
-        'charger' => DB::table('chargers')->where('kode_perangkat', 'OP-PERSIST')->value('id_charger'),
-        'energy_kwh' => '10',
-    ])->assertRedirect(route('pengemudi.payment'));
+    $this->travelTo(now()->startOfMinute());
+    $chargerId = DB::table('chargers')->where('kode_perangkat', 'OP-PERSIST')->value('id_charger');
+    $start = $this->actingAs($driver)
+        ->postJson(route('pengemudi.charging.start'), [
+            'charger_id' => $chargerId,
+            'target_energy_kwh' => 10,
+        ])
+        ->assertCreated();
+
+    $this->travel(12)->seconds();
+    $sessionId = $start->json('session_id');
+    $this->postJson(route('pengemudi.charging.stop', $sessionId))
+        ->assertOk()
+        ->assertJsonPath('redirect_url', route('pengemudi.payment'));
 
     $this->get(route('pengemudi.payment'))
         ->assertOk()
         ->assertSee('Rp 37.000')
-        ->assertSee('Rp 5.000');
+        ->assertSee('Rp 18.000');
 
     $this->post(route('pengemudi.payment.complete'), ['method' => 'qris'])
         ->assertRedirect(route('pengemudi.riwayat'));
@@ -276,4 +346,56 @@ test('operator routes are not accessible to drivers or administrators', function
     $this->actingAs(User::factory()->create(['peran' => 'admin']))
         ->get(route('operator.tariffs.index'))
         ->assertForbidden();
+});
+
+test('operator can only access locations assigned by an administrator', function () {
+    $operator = operatorPortalUser();
+    $otherLocation = Location::create([
+        'nama_lokasi' => 'Lokasi Operator Lain',
+        'alamat' => 'Alamat operator lain',
+        'jam_operasional' => '24 Jam',
+        'status' => 'buka',
+    ]);
+    $otherCharger = DB::table('chargers')->insertGetId([
+        'id_locations' => $otherLocation->id_locations,
+        'kode_perangkat' => 'OTHER-CHARGER',
+        'tipe_konektor' => 'CCS2',
+        'daya_kw' => 50,
+        'status' => 'tersedia',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ], 'id_charger');
+    $otherTariff = DB::table('tariffs')->insertGetId([
+        'id_locations' => $otherLocation->id_locations,
+        'harga_per_kwh' => 2500,
+        'biaya_minimum' => 0,
+        'biaya_parkir' => 0,
+        'periode_berlaku' => today()->toDateString(),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ], 'id_tariff');
+
+    $this->actingAs($operator)
+        ->get(route('operator.locations.index'))
+        ->assertOk()
+        ->assertDontSee('Lokasi Operator Lain');
+
+    $this->get(route('operator.locations.edit', $otherLocation->id_locations))->assertNotFound();
+    $this->get(route('operator.chargers.edit', $otherCharger))->assertNotFound();
+    $this->get(route('operator.tariffs.edit', $otherTariff))->assertNotFound();
+    $this->get(route('operator.reports.index', ['location_id' => $otherLocation->id_locations]))->assertNotFound();
+});
+
+test('operator without a location assignment cannot manage operational records', function () {
+    $operator = User::factory()->create([
+        'peran' => 'operator',
+        'email' => 'unassigned@operator.com',
+    ]);
+
+    $this->actingAs($operator)
+        ->get(route('operator.locations.create'))
+        ->assertForbidden();
+
+    $this->get(route('operator.chargers.create'))->assertForbidden();
+    $this->get(route('operator.tariffs.create'))->assertForbidden();
 });

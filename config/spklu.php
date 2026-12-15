@@ -3,7 +3,7 @@
 return [
     'compatibility' => [
         'Type 2' => ['Type 2'],
-        'CCS2' => ['CCS2', 'Type 2'],
+        'CCS2' => ['CCS2'],
         'CHAdeMO' => ['CHAdeMO'],
         'GB/T' => ['GB/T'],
     ],

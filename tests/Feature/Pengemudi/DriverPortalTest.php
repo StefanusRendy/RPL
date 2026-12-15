@@ -1,10 +1,16 @@
 <?php
 
+use App\Models\EwalletBalance;
 use App\Models\User;
 use App\Models\Vehicle;
 
 test('driver can record a payment selection in payment history', function () {
     $user = User::factory()->create();
+    EwalletBalance::create([
+        'id_user' => $user->id_user,
+        'provider' => 'DANA',
+        'saldo' => 100000,
+    ]);
 
     $this->actingAs($user);
 
@@ -24,7 +30,12 @@ test('driver can record a payment selection in payment history', function () {
     $this->get(route('pengemudi.payment'))
         ->assertOk()
         ->assertSee('Pilih metode pembayaran')
-        ->assertSee('Catat transaksi')
+        ->assertSee('Konfirmasi pembayaran')
+        ->assertSee('Saldo tersedia')
+        ->assertDontSee('Hasil simulasi')
+        ->assertDontSee('Instruksi')
+        ->assertDontSee('name="outcome"', false)
+        ->assertDontSee('simulasi')
         ->assertDontSee('8808 1234 5678 9012')
         ->assertDontSee('DEMO')
         ->assertSee('SPKLU PLN UGM Bulaksumur')
@@ -62,7 +73,13 @@ test('payment history rejects a provider that does not match the selected method
 });
 
 test('driver can record QRIS and e-wallet selections in history', function () {
-    $this->actingAs(User::factory()->create());
+    $user = User::factory()->create();
+    EwalletBalance::create([
+        'id_user' => $user->id_user,
+        'provider' => 'DANA',
+        'saldo' => 100000,
+    ]);
+    $this->actingAs($user);
 
     foreach ([
         ['method' => 'qris'],
@@ -83,6 +100,8 @@ test('driver can record QRIS and e-wallet selections in history', function () {
         ->assertSee('QRIS')
         ->assertSee('DANA')
         ->assertSee('Tercatat');
+
+    expect((float) EwalletBalance::query()->where('id_user', $user->id_user)->where('provider', 'DANA')->value('saldo'))->toBe(66695.0);
 });
 
 test('dashboard shows the authenticated driver vehicle', function () {
@@ -147,7 +166,7 @@ test('driver cannot start charging through a connector unsupported by their vehi
         ->assertSessionHasErrors('charger');
 });
 
-test('CCS2 vehicle can use a Type 2 port for AC charging', function () {
+test('CCS2 vehicle cannot use a Type 2 port', function () {
     $driver = User::factory()->create();
     Vehicle::create([
         'id_user' => $driver->id_user,
@@ -163,9 +182,7 @@ test('CCS2 vehicle can use a Type 2 port for AC charging', function () {
             'charger' => 'KTB-T2-02',
             'energy_kwh' => 10,
         ])
-        ->assertRedirect(route('pengemudi.payment'));
-
-    expect(session('pengemudi.checkout.charger'))->toBe('Port 2 · Type 2');
+        ->assertSessionHasErrors('charger');
 });
 
 test('dashboard includes the expanded connector-aware station list', function () {
@@ -174,4 +191,73 @@ test('dashboard includes the expanded connector-aware station list', function ()
         ->assertOk()
         ->assertSee('SPKLU Area Godean')
         ->assertSee('CHAdeMO');
+});
+
+test('driver portal pages render consistent sidebar navigation and geolocation distance support', function () {
+    $driver = User::factory()->create();
+
+    foreach ([
+        route('pengemudi.dashboard'),
+        route('pengemudi.vehicle.edit'),
+        route('pengemudi.riwayat'),
+        route('pengemudi.support.index'),
+        route('pengemudi.profile.edit'),
+    ] as $url) {
+        $response = $this->actingAs($driver)
+            ->get($url);
+
+        $response
+            ->assertOk()
+            ->assertSee(route('pengemudi.dashboard'), false)
+            ->assertSee(route('pengemudi.vehicle.edit'), false)
+            ->assertSee(route('pengemudi.riwayat'), false)
+            ->assertSee(route('notifications.index'), false)
+            ->assertSee('data-notification-button', false)
+            ->assertSee(route('pengemudi.support.index'), false)
+            ->assertSee(route('pengemudi.profile.edit'), false)
+            ->assertSee('Keluar');
+
+        expect(substr_count($response->getContent(), route('notifications.index')))->toBe(1);
+    }
+
+    $this->actingAs($driver)
+        ->get(route('pengemudi.dashboard'))
+        ->assertOk()
+        ->assertSee('stationDistanceKm', false)
+        ->assertSee('requestUserLocation', false)
+        ->assertSee('placeholder="Contoh: 20"', false)
+        ->assertSee('Ada port cocok tersedia')
+        ->assertSee('portIsCompatible(port)', false)
+        ->assertSee('stationAvailabilityLabel(station)', false)
+        ->assertSee('Ada port rusak/maintenance', false)
+        ->assertSee('faultLabel', false)
+        ->assertSee('Tidak sesuai', false)
+        ->assertDontSee('L.polyline', false)
+        ->assertDontSee('map.fitBounds', false)
+        ->assertDontSee('Garis menunjukkan perkiraan jarak langsung')
+        ->assertSee('Hentikan Charging')
+        ->assertDontSee('Bisa dihentikan kapan saja')
+        ->assertDontSee('Lokasi terdaftar');
+});
+
+test('operator without assigned locations sees friendly guidance instead of broken create links', function () {
+    $operator = User::factory()->create([
+        'peran' => 'operator',
+        'email' => 'unassigned@operator.com',
+    ]);
+
+    $this->actingAs($operator)
+        ->get(route('operator.locations.index'))
+        ->assertOk()
+        ->assertDontSee(route('operator.locations.create'), false);
+
+    $this->actingAs($operator)
+        ->get(route('operator.chargers.index'))
+        ->assertOk()
+        ->assertDontSee(route('operator.chargers.create'), false);
+
+    $this->actingAs($operator)
+        ->get(route('operator.tariffs.index'))
+        ->assertOk()
+        ->assertDontSee(route('operator.tariffs.create'), false);
 });

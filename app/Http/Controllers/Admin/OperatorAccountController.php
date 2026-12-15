@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Location;
 use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
@@ -23,6 +25,7 @@ class OperatorAccountController extends Controller
 
         $operators = User::query()
             ->where('peran', 'operator')
+            ->with('assignedLocations')
             ->when($validated['search'] ?? null, function ($query, string $search) {
                 $query->where(function ($query) use ($search) {
                     $query->where('nama', 'like', '%'.$search.'%')
@@ -42,6 +45,8 @@ class OperatorAccountController extends Controller
     {
         return view('admin.operators.form', [
             'operator' => new User,
+            'locations' => Location::query()->orderBy('nama_lokasi')->get(['id_locations', 'nama_lokasi']),
+            'assignedLocationIds' => [],
         ]);
     }
 
@@ -51,7 +56,16 @@ class OperatorAccountController extends Controller
         $validated['password'] = Hash::make($validated['password']);
         $validated['peran'] = 'operator';
 
-        $operator = User::create($validated);
+        [$operator, $assignedLocationIds] = DB::transaction(function () use ($validated): array {
+            $assignedLocationIds = $validated['assigned_locations'] ?? [];
+            unset($validated['assigned_locations']);
+
+            $operator = User::create($validated);
+            $operator->assignedLocations()->sync($assignedLocationIds);
+
+            return [$operator, $assignedLocationIds];
+        });
+
         $auditLogger->record(
             'operator.created',
             'Akun operator dibuat.',
@@ -61,6 +75,7 @@ class OperatorAccountController extends Controller
                 'nama' => $operator->nama,
                 'email' => $operator->email,
                 'status_akun' => $operator->status_akun,
+                'assigned_location_ids' => $assignedLocationIds,
             ],
         );
 
@@ -71,8 +86,12 @@ class OperatorAccountController extends Controller
 
     public function edit(int $operator): View
     {
+        $user = $this->findOperator($operator);
+
         return view('admin.operators.form', [
-            'operator' => $this->findOperator($operator),
+            'operator' => $user,
+            'locations' => Location::query()->orderBy('nama_lokasi')->get(['id_locations', 'nama_lokasi']),
+            'assignedLocationIds' => $user->assignedLocations()->pluck('locations.id_locations')->all(),
         ]);
     }
 
@@ -85,7 +104,10 @@ class OperatorAccountController extends Controller
             'email' => $user->email,
             'nomor_telepon' => $user->nomor_telepon,
             'status_akun' => $user->status_akun,
+            'assigned_location_ids' => $user->assignedLocations()->pluck('locations.id_locations')->all(),
         ];
+        $assignedLocationIds = $validated['assigned_locations'] ?? [];
+        unset($validated['assigned_locations']);
 
         if (filled($validated['password'] ?? null)) {
             $user->password = Hash::make($validated['password']);
@@ -94,7 +116,10 @@ class OperatorAccountController extends Controller
         unset($validated['password']);
         $user->fill($validated);
         $user->peran = 'operator';
-        $user->save();
+        DB::transaction(function () use ($user, $assignedLocationIds): void {
+            $user->save();
+            $user->assignedLocations()->sync($assignedLocationIds);
+        });
         $auditLogger->record(
             'operator.updated',
             'Informasi akun atau status operator diperbarui.',
@@ -105,6 +130,7 @@ class OperatorAccountController extends Controller
                 'email' => $user->email,
                 'nomor_telepon' => $user->nomor_telepon,
                 'status_akun' => $user->status_akun,
+                'assigned_location_ids' => $assignedLocationIds,
             ],
         );
 
@@ -156,6 +182,8 @@ class OperatorAccountController extends Controller
                 'confirmed',
                 Password::defaults(),
             ],
+            'assigned_locations' => ['nullable', 'array'],
+            'assigned_locations.*' => ['integer', 'distinct', Rule::exists('locations', 'id_locations')],
         ]);
     }
 

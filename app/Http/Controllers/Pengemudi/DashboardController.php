@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Pengemudi;
 
 use App\Http\Controllers\Controller;
+use App\Models\ChargingSession;
 use App\Models\Location;
 use App\Models\Vehicle;
 use Illuminate\Support\Facades\DB;
@@ -14,6 +15,11 @@ class DashboardController extends Controller
     {
         $user = auth()->user();
         $vehicle = Vehicle::query()->where('id_user', $user->id_user)->first();
+        $activeSession = ChargingSession::query()
+            ->where('id_user', $user->id_user)
+            ->where('status', 'berlangsung')
+            ->with(['charger.location'])
+            ->first();
         $locations = Location::query()->with('chargers')->orderBy('nama_lokasi')->get();
 
         if ($locations->isEmpty()) {
@@ -44,7 +50,7 @@ class DashboardController extends Controller
                 return [
                     'name' => $location->nama_lokasi,
                     'address' => $location->alamat,
-                    'distance' => 'Lokasi terdaftar',
+                    'distance' => null,
                     'coords' => $location->latitude !== null && $location->longitude !== null
                         ? [(float) $location->latitude, (float) $location->longitude]
                         : null,
@@ -71,7 +77,16 @@ class DashboardController extends Controller
         $compatibleConnectors = $vehicle
             ? config('spklu.compatibility.'.$vehicle->tipe_konektor, [$vehicle->tipe_konektor])
             : [];
+        $activeSessionData = $activeSession ? [
+            'session_id' => $activeSession->id_session,
+            'station' => $activeSession->charger->location->nama_lokasi,
+            'charger_id' => $activeSession->id_charger,
+            'charger' => $activeSession->charger->kode_perangkat,
+            'connector' => $activeSession->charger->tipe_konektor,
+            'power_kw' => (float) $activeSession->charger->daya_kw,
+            'target_energy_kwh' => (float) $activeSession->target_energi_kwh,
+        ] : null;
 
-        return view('Pengemudi.dashboard', compact('vehicle', 'stations', 'compatibleConnectors'));
+        return view('Pengemudi.dashboard', compact('vehicle', 'stations', 'compatibleConnectors', 'activeSessionData'));
     }
 }

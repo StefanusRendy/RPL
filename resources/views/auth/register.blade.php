@@ -14,19 +14,19 @@
 
         <div>
             <x-input-label for="nama" value="Nama lengkap" />
-            <x-text-input id="nama" class="mt-1 block w-full" type="text" name="nama" :value="old('nama')" required autofocus autocomplete="name" />
+            <x-text-input id="nama" class="mt-1 block w-full" type="text" name="nama" :value="old('nama')" required autofocus autocomplete="name" placeholder="Contoh: Budi Santoso" />
             <x-input-error :messages="$errors->get('nama')" class="mt-2" />
         </div>
 
         <div class="mt-4">
             <x-input-label for="email" value="Email" />
-            <x-text-input id="email" class="block mt-1 w-full" type="email" name="email" :value="old('email')" required autocomplete="username" />
+            <x-text-input id="email" class="block mt-1 w-full" type="email" name="email" :value="old('email')" required autocomplete="username" placeholder="Contoh: budi@example.com" />
             <x-input-error :messages="$errors->get('email')" class="mt-2" />
         </div>
 
         <div class="mt-4">
-            <x-input-label for="nomor_telepon" value="Nomor telepon (opsional)" />
-            <x-text-input id="nomor_telepon" class="mt-1 block w-full" type="tel" name="nomor_telepon" :value="old('nomor_telepon')" autocomplete="tel" />
+            <x-input-label for="nomor_telepon" value="Nomor telepon" />
+            <x-text-input id="nomor_telepon" class="mt-1 block w-full" type="tel" name="nomor_telepon" :value="old('nomor_telepon')" required minlength="9" maxlength="20" autocomplete="tel" placeholder="Contoh: 081234567890" />
             <x-input-error :messages="$errors->get('nomor_telepon')" class="mt-2" />
         </div>
 
@@ -36,7 +36,8 @@
             <x-text-input id="password" class="block mt-1 w-full"
                             type="password"
                             name="password"
-                            required autocomplete="new-password" />
+                            required autocomplete="new-password"
+                            placeholder="Minimal 8 karakter" />
 
             <x-input-error :messages="$errors->get('password')" class="mt-2" />
         </div>
@@ -46,7 +47,8 @@
 
             <x-text-input id="password_confirmation" class="block mt-1 w-full"
                             type="password"
-                            name="password_confirmation" required autocomplete="new-password" />
+                            name="password_confirmation" required autocomplete="new-password"
+                            placeholder="Ulangi kata sandi" />
 
             <x-input-error :messages="$errors->get('password_confirmation')" class="mt-2" />
         </div>

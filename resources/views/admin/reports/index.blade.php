@@ -2,7 +2,7 @@
 
 @section('title', 'Laporan operasional')
 @section('page-title', 'Laporan operasional')
-@section('page-description', 'Ringkasan sesi pengisian, energi, pembayaran, dan kondisi perangkat.')
+@section('page-description', 'Ikhtisar sesi pengisian, energi, pembayaran, dan kondisi perangkat.')
 
 @section('content')
     @if ($errors->any())

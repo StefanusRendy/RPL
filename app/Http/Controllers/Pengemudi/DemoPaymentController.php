@@ -3,15 +3,12 @@
 namespace App\Http\Controllers\Pengemudi;
 
 use App\Http\Controllers\Controller;
-use App\Models\Charger;
-use App\Models\ChargingSession;
-use App\Models\Location;
+use App\Models\EwalletBalance;
 use App\Models\Payment;
-use App\Models\Tariff;
 use App\Models\Vehicle;
+use App\Notifications\ChargingStatusNotification;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -27,7 +24,9 @@ class DemoPaymentController extends Controller
     public function finishCharging(Request $request): RedirectResponse
     {
         if ($request->filled('location_id')) {
-            return $this->finishManagedCharging($request);
+            throw ValidationException::withMessages([
+                'charger' => 'Mulai dan hentikan sesi dari dashboard agar progres dan biaya tercatat dengan benar.',
+            ]);
         }
 
         $stationNames = array_column(config('spklu.stations'), 'name');
@@ -69,90 +68,6 @@ class DemoPaymentController extends Controller
         return redirect()->route('pengemudi.payment');
     }
 
-    private function finishManagedCharging(Request $request): RedirectResponse
-    {
-        $validated = $request->validate([
-            'location_id' => ['required', 'integer', Rule::exists('locations', 'id_locations')],
-            'charger' => ['required', 'integer'],
-            'energy_kwh' => ['required', 'numeric', 'min:0.1', 'max:100'],
-        ]);
-        $location = Location::query()
-            ->where('status', 'buka')
-            ->find($validated['location_id']);
-
-        if (! $location) {
-            throw ValidationException::withMessages([
-                'location_id' => 'Lokasi ini sedang tidak beroperasi.',
-            ]);
-        }
-
-        $charger = Charger::query()
-            ->where('id_locations', $location->id_locations)
-            ->where('status', 'tersedia')
-            ->find($validated['charger']);
-
-        if (! $charger) {
-            throw ValidationException::withMessages([
-                'charger' => 'Port sudah tidak tersedia. Pilih port lain.',
-            ]);
-        }
-
-        $vehicle = Vehicle::query()
-            ->where('id_user', $request->user()->id_user)
-            ->first();
-
-        if (! $vehicle) {
-            throw ValidationException::withMessages([
-                'charger' => 'Tambahkan kendaraan sebelum memulai pengisian di lokasi ini.',
-            ]);
-        }
-
-        $compatibleConnectors = config('spklu.compatibility.'.$vehicle->tipe_konektor, [$vehicle->tipe_konektor]);
-        if (! in_array($charger->tipe_konektor, $compatibleConnectors, true)) {
-            throw ValidationException::withMessages([
-                'charger' => 'Tipe konektor charger tidak sesuai dengan kendaraan Anda.',
-            ]);
-        }
-
-        $tariff = Tariff::query()
-            ->where('id_locations', $location->id_locations)
-            ->whereDate('periode_berlaku', '<=', today())
-            ->orderByDesc('periode_berlaku')
-            ->first();
-
-        if (! $tariff) {
-            throw ValidationException::withMessages([
-                'location_id' => 'Tarif aktif untuk lokasi ini belum ditetapkan.',
-            ]);
-        }
-
-        $energy = round((float) $validated['energy_kwh'], 1);
-        $energyCost = round($energy * (float) $tariff->harga_per_kwh, 2);
-        $minimumAdjustment = max(0, (float) $tariff->biaya_minimum - $energyCost);
-        $parkingFee = (float) $tariff->biaya_parkir;
-
-        $request->session()->put('pengemudi.checkout', [
-            'invoice' => 'EVCH-'.now()->format('YmdHis').'-'.Str::upper(Str::random(4)),
-            'station' => $location->nama_lokasi,
-            'charger' => $charger->kode_perangkat,
-            'completed_at' => now()->toIso8601String(),
-            'duration_minutes' => 25,
-            'energy_kwh' => $energy,
-            'tariff' => (float) $tariff->harga_per_kwh,
-            'energy_cost' => $energyCost,
-            'minimum_adjustment' => $minimumAdjustment,
-            'parking_fee' => $parkingFee,
-            'amount' => round($energyCost + $minimumAdjustment + $parkingFee, 2),
-            'managed_station' => true,
-            'location_id' => $location->id_locations,
-            'charger_id' => $charger->id_charger,
-            'tariff_id' => $tariff->id_tariff,
-            'vehicle_id' => $vehicle->id_vehicle,
-        ]);
-
-        return redirect()->route('pengemudi.payment');
-    }
-
     public function checkout(Request $request): View|RedirectResponse
     {
         $checkout = $request->session()->get('pengemudi.checkout');
@@ -166,7 +81,17 @@ class DemoPaymentController extends Controller
         $checkout['invoice'] = preg_replace('/^DEMO-/', 'EVCH-', $checkout['invoice']);
         $request->session()->put('pengemudi.checkout', $checkout);
 
-        return view('pengemudi.payment', ['checkout' => $checkout]);
+        $ewalletBalances = $request->user()->ewalletBalances()
+            ->orderBy('provider')
+            ->get(['provider', 'saldo'])
+            ->map(fn (EwalletBalance $balance): array => [
+                'provider' => $balance->provider,
+                'balance' => (float) $balance->saldo,
+                'balance_label' => 'Rp '.number_format((float) $balance->saldo, 0, ',', '.'),
+            ])
+            ->all();
+
+        return view('Pengemudi.payment', compact('checkout', 'ewalletBalances'));
     }
 
     public function complete(Request $request): RedirectResponse
@@ -197,7 +122,9 @@ class DemoPaymentController extends Controller
             ],
         ])['provider'] ?? 'QRIS';
 
-        $paymentId = $this->recordManagedTransaction($checkout, $provider, $request);
+        $paymentResult = $this->recordPayment($checkout, $method, $provider, $request);
+        $outcome = $paymentResult['outcome'];
+        $paymentId = $paymentResult['payment_id'];
         $history = $request->session()->get('pengemudi.payment_history', []);
         array_unshift($history, [
             ...$checkout,
@@ -205,10 +132,30 @@ class DemoPaymentController extends Controller
             'method' => $method,
             'provider' => $provider,
             'paid_at' => now()->toIso8601String(),
-            'status' => 'Tercatat',
+            'status' => $outcome === 'berhasil' ? 'Tercatat' : 'Gagal',
         ]);
 
         $request->session()->put('pengemudi.payment_history', array_slice($history, 0, 50));
+        $request->user()->notify(new ChargingStatusNotification(
+            'payment.'.$outcome,
+            $outcome === 'berhasil' ? 'Pembayaran tercatat' : 'Pembayaran gagal',
+            $outcome === 'berhasil'
+                ? 'Pembayaran untuk sesi pengisian berhasil dicatat.'
+                : 'Pembayaran gagal. Anda dapat mencoba kembali.',
+            route($outcome === 'berhasil' ? 'pengemudi.riwayat' : 'pengemudi.payment'),
+        ));
+
+        if ($outcome === 'gagal') {
+            return redirect()
+                ->route('pengemudi.payment')
+                ->with(
+                    'payment_failed',
+                    $method === 'ewallet'
+                        ? 'Saldo e-wallet tidak mencukupi.'
+                        : 'Pembayaran gagal. Anda dapat mencoba kembali.',
+                );
+        }
+
         $request->session()->forget('pengemudi.checkout');
 
         return redirect()
@@ -216,54 +163,95 @@ class DemoPaymentController extends Controller
             ->with('payment_recorded', 'Transaksi berhasil dicatat.');
     }
 
-    private function recordManagedTransaction(array $checkout, string $provider, Request $request): ?int
+    private function recordPayment(array $checkout, string $method, string $provider, Request $request): array
     {
-        if (! ($checkout['managed_station'] ?? false)) {
-            return null;
+        if ($checkout['managed_station'] ?? false) {
+            return $this->recordManagedPayment($checkout, $method, $provider, $request);
         }
 
-        $vehicleExists = Vehicle::query()
-            ->where('id_user', $request->user()->id_user)
-            ->whereKey($checkout['vehicle_id'])
-            ->exists();
+        return DB::transaction(function () use ($method, $provider, $checkout, $request): array {
+            return [
+                'payment_id' => null,
+                'outcome' => $this->resolvePaymentOutcome(
+                    $request,
+                    $method,
+                    $provider,
+                    (float) $checkout['amount'],
+                ),
+            ];
+        });
+    }
 
-        if (! $vehicleExists) {
+    private function recordManagedPayment(array $checkout, string $method, string $provider, Request $request): array
+    {
+        $session = $request->user()->chargingSessions()
+            ->where('status', 'selesai')
+            ->find($checkout['session_id'] ?? null);
+
+        if (! $session) {
             throw ValidationException::withMessages([
-                'payment' => 'Kendaraan terkait sesi ini tidak lagi tersedia. Silakan mulai sesi baru.',
+                'payment' => 'Sesi pengisian tidak ditemukan. Silakan mulai sesi baru.',
             ]);
         }
 
-        return DB::transaction(function () use ($checkout, $provider, $request): int {
-            $completedAt = Carbon::parse($checkout['completed_at']);
-            $session = ChargingSession::create([
-                'id_user' => $request->user()->id_user,
-                'id_charger' => $checkout['charger_id'],
-                'id_vehicle' => $checkout['vehicle_id'],
-                'id_tariff' => $checkout['tariff_id'],
-                'waktu_mulai' => $completedAt->copy()->subMinutes($checkout['duration_minutes']),
-                'waktu_selesai' => $completedAt,
-                'energi_kwh' => $checkout['energy_kwh'],
-                'total_biaya' => $checkout['amount'],
-                'status' => 'selesai',
-            ]);
-
+        return DB::transaction(function () use ($session, $method, $provider, $request): array {
+            $outcome = $this->resolvePaymentOutcome(
+                $request,
+                $method,
+                $provider,
+                (float) $session->total_biaya,
+            );
             $payment = Payment::create([
                 'id_session' => $session->id_session,
                 'metode' => $provider,
-                'jumlah' => $checkout['amount'],
-                'status' => 'berhasil',
+                'jumlah' => $session->total_biaya,
+                'status' => $outcome,
                 'waktu_pembayaran' => now(),
             ]);
 
-            return $payment->id_payment;
+            return [
+                'payment_id' => $payment->id_payment,
+                'outcome' => $outcome,
+            ];
         });
+    }
+
+    private function resolvePaymentOutcome(
+        Request $request,
+        string $method,
+        string $provider,
+        float $amount,
+    ): string {
+        if ($method !== 'ewallet') {
+            return 'berhasil';
+        }
+
+        $balance = EwalletBalance::query()
+            ->where('id_user', $request->user()->id_user)
+            ->where('provider', $provider)
+            ->lockForUpdate()
+            ->first();
+
+        if (! $balance || (float) $balance->saldo < $amount) {
+            return 'gagal';
+        }
+
+        $balance->update([
+            'saldo' => (float) $balance->saldo - $amount,
+        ]);
+
+        return 'berhasil';
     }
 
     public function history(Request $request): View
     {
-        $payments = $request->session()->get('pengemudi.payment_history', []);
+        $sessionPayments = $request->session()->get('pengemudi.payment_history', []);
+        $sessionPayments = array_values(array_filter(
+            $sessionPayments,
+            fn (array $payment): bool => empty($payment['payment_id']),
+        ));
 
-        foreach ($payments as &$payment) {
+        foreach ($sessionPayments as &$payment) {
             $payment['invoice'] = preg_replace('/^DEMO-/', 'EVCH-', $payment['invoice']);
 
             if (str_contains($payment['status'], 'simulasi')) {
@@ -271,7 +259,50 @@ class DemoPaymentController extends Controller
             }
         }
 
-        return view('pengemudi.riwayat', [
+        $managedPayments = DB::table('payments as p')
+            ->join('charging_sessions as s', 's.id_session', '=', 'p.id_session')
+            ->join('chargers as c', 'c.id_charger', '=', 's.id_charger')
+            ->join('locations as l', 'l.id_locations', '=', 'c.id_locations')
+            ->where('s.id_user', $request->user()->id_user)
+            ->orderByDesc('p.created_at')
+            ->get([
+                'p.id_payment',
+                'p.metode',
+                'p.jumlah',
+                'p.status as payment_status',
+                'p.waktu_pembayaran',
+                'p.created_at',
+                's.id_session',
+                's.energi_kwh',
+                'c.kode_perangkat',
+                'l.nama_lokasi',
+            ])
+            ->map(fn (object $payment): array => [
+                'payment_id' => $payment->id_payment,
+                'invoice' => 'EVCH-'.str_pad((string) $payment->id_session, 8, '0', STR_PAD_LEFT),
+                'station' => $payment->nama_lokasi,
+                'charger' => $payment->kode_perangkat,
+                'paid_at' => $payment->waktu_pembayaran ?? $payment->created_at,
+                'energy_kwh' => (float) $payment->energi_kwh,
+                'amount' => (float) $payment->jumlah,
+                'method' => $payment->metode,
+                'provider' => '',
+                'status' => match ($payment->payment_status) {
+                    'berhasil' => 'Tercatat',
+                    'gagal' => 'Gagal',
+                    'kadaluarsa' => 'Kedaluwarsa',
+                    default => 'Menunggu',
+                },
+            ])
+            ->all();
+
+        $payments = collect($managedPayments)
+            ->concat($sessionPayments)
+            ->sortByDesc('paid_at')
+            ->values()
+            ->all();
+
+        return view('Pengemudi.riwayat', [
             'payments' => $payments,
         ]);
     }

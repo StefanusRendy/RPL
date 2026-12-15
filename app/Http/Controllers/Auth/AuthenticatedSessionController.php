@@ -23,18 +23,18 @@ class AuthenticatedSessionController extends Controller
      * Handle an incoming authentication request.
      */
     public function store(LoginRequest $request): RedirectResponse
-{
-    $request->authenticate();
-    $request->session()->regenerate();
+    {
+        $request->authenticate();
+        $request->session()->regenerate();
 
-    $user = $request->user();
+        $user = $request->user();
 
-    return match ($user->peran) {
-        'admin' => redirect()->route('admin.dashboard'),
-        'operator' => redirect()->route('operator.dashboard'),
-        default => redirect()->route('pengemudi.dashboard'),
-    };
-}
+        return match ($user->peran) {
+            'admin' => redirect()->route('admin.dashboard'),
+            'operator' => redirect()->route('operator.dashboard'),
+            default => redirect()->route('pengemudi.dashboard'),
+        };
+    }
 
     /**
      * Destroy an authenticated session.
@@ -47,6 +47,6 @@ class AuthenticatedSessionController extends Controller
 
         $request->session()->regenerateToken();
 
-        return redirect('/');
+        return redirect()->route('login');
     }
 }
