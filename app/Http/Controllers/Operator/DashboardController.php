@@ -11,10 +11,20 @@ class DashboardController extends Controller
 {
     public function __invoke(Request $request): View
     {
-        $locationIds = $request->user()->locations()->pluck('locations.id_locations');
-        $notifications = $request->user()->notifications()->latest()->limit(5)->get();
-        $unreadNotificationCount = $request->user()->unreadNotifications()->count();
-
+        $locationIds = $request->user()->assignedLocations()->pluck('locations.id_locations');
+        $todayFailedPaymentIds = DB::table('payments as p')
+            ->join('charging_sessions as s', 's.id_session', '=', 'p.id_session')
+            ->join('chargers as c', 'c.id_charger', '=', 's.id_charger')
+            ->whereIn('c.id_locations', $locationIds)
+            ->whereIn('p.status', ['gagal', 'kadaluarsa'])
+            ->whereDate('s.waktu_mulai', today())
+            ->pluck('p.id_payment')
+            ->map(fn (int $id): string => (string) $id)
+            ->all();
+        $reviewedFailedPaymentIds = array_map(
+            'strval',
+            $request->session()->get('operator.reviewed_failed_payment_ids', []),
+        );
         $statusCounts = DB::table('chargers')
             ->whereIn('id_locations', $locationIds)
             ->select('status')
@@ -28,7 +38,10 @@ class DashboardController extends Controller
             'chargerCount' => DB::table('chargers')->whereIn('id_locations', $locationIds)->count(),
             'availableChargerCount' => (int) ($statusCounts['tersedia'] ?? 0),
             'inUseChargerCount' => (int) ($statusCounts['digunakan'] ?? 0),
-            'faultyChargerCount' => DB::table('chargers')->whereIn('id_locations', $locationIds)->whereIn('status', ['rusak', 'maintenance'])->count(),
+            'faultyChargerCount' => DB::table('chargers')
+                ->whereIn('id_locations', $locationIds)
+                ->whereIn('status', ['rusak', 'maintenance'])
+                ->count(),
             'activeSessionCount' => DB::table('charging_sessions as s')
                 ->join('chargers as c', 'c.id_charger', '=', 's.id_charger')
                 ->whereIn('c.id_locations', $locationIds)
@@ -46,13 +59,7 @@ class DashboardController extends Controller
                 ->where('p.status', 'berhasil')
                 ->whereDate('p.waktu_pembayaran', today())
                 ->sum('p.jumlah'),
-            'todayFailedPayments' => DB::table('payments as p')
-                ->join('charging_sessions as s', 's.id_session', '=', 'p.id_session')
-                ->join('chargers as c', 'c.id_charger', '=', 's.id_charger')
-                ->whereIn('c.id_locations', $locationIds)
-                ->whereIn('p.status', ['gagal', 'kadaluarsa'])
-                ->whereDate('s.waktu_mulai', today())
-                ->count(),
+            'todayFailedPayments' => count(array_diff($todayFailedPaymentIds, $reviewedFailedPaymentIds)),
             'faults' => DB::table('chargers as c')
                 ->join('locations as l', 'l.id_locations', '=', 'c.id_locations')
                 ->whereIn('c.id_locations', $locationIds)

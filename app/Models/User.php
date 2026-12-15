@@ -59,4 +59,26 @@ class User extends Authenticatable
             'password' => 'hashed',
         ];
     }
+
+    public function assignedLocations(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            Location::class,
+            'operator_location',
+            'id_user',
+            'id_locations',
+            'id_user',
+            'id_locations',
+        )->withTimestamps();
+    }
+
+    public function chargingSessions(): HasMany
+    {
+        return $this->hasMany(ChargingSession::class, 'id_user', 'id_user');
+    }
+
+    public function ewalletBalances(): HasMany
+    {
+        return $this->hasMany(EwalletBalance::class, 'id_user', 'id_user');
+    }
 }

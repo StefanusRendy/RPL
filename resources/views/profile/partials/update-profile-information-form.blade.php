@@ -11,13 +11,13 @@
 
         <div>
             <x-input-label for="nama" value="Nama lengkap" />
-            <x-text-input id="nama" name="nama" type="text" class="mt-1 block w-full" :value="old('nama', $user->nama)" required autofocus autocomplete="name" />
+            <x-text-input id="nama" name="nama" type="text" class="mt-1 block w-full" :value="old('nama', $user->nama)" required autofocus autocomplete="name" placeholder="Contoh: Budi Santoso" />
             <x-input-error class="mt-2" :messages="$errors->get('nama')" />
         </div>
 
         <div>
             <x-input-label for="email" value="Email" />
-            <x-text-input id="email" name="email" type="email" class="mt-1 block w-full" :value="old('email', $user->email)" required autocomplete="username" />
+            <x-text-input id="email" name="email" type="email" class="mt-1 block w-full" :value="old('email', $user->email)" required autocomplete="username" placeholder="Contoh: budi@example.com" />
             <x-input-error class="mt-2" :messages="$errors->get('email')" />
 
         </div>

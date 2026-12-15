@@ -20,7 +20,7 @@ class LocationController extends Controller
             'status' => ['nullable', Rule::in(['buka', 'tutup', 'maintenance'])],
         ]);
 
-        $locations = $request->user()->locations()
+        $locations = $request->user()->assignedLocations()
             ->withCount('chargers')
             ->withCount(['chargers as available_chargers_count' => fn ($query) => $query->where('status', 'tersedia')])
             ->when($filters['search'] ?? null, function ($query, string $search) {
@@ -30,15 +30,19 @@ class LocationController extends Controller
                 });
             })
             ->when($filters['status'] ?? null, fn ($query, string $status) => $query->where('status', $status))
-            ->orderBy('nama_lokasi')
+            ->orderBy('locations.nama_lokasi')
             ->paginate(15)
             ->withQueryString();
 
-        return view('operator.locations.index', compact('locations', 'filters'));
+        $hasAssignedLocations = $request->user()->assignedLocations()->exists();
+
+        return view('operator.locations.index', compact('locations', 'filters', 'hasAssignedLocations'));
     }
 
-    public function create(): View
+    public function create(Request $request): View
     {
+        $this->requireExistingAssignment($request);
+
         return view('operator.locations.form', [
             'location' => new Location,
         ]);
@@ -46,12 +50,14 @@ class LocationController extends Controller
 
     public function store(Request $request, AuditLogger $auditLogger): RedirectResponse
     {
+        $this->requireExistingAssignment($request);
         $location = DB::transaction(function () use ($request): Location {
             $location = Location::create($this->validatedLocation($request));
-            $request->user()->locations()->attach($location->id_locations);
+            $request->user()->assignedLocations()->attach($location->id_locations);
 
             return $location;
         });
+
         $auditLogger->record(
             'lokasi.created',
             'Lokasi SPKLU ditambahkan.',
@@ -65,16 +71,16 @@ class LocationController extends Controller
             ->with('status', 'Lokasi SPKLU berhasil ditambahkan.');
     }
 
-    public function edit(int $location): View
+    public function edit(Request $request, int $location): View
     {
         return view('operator.locations.form', [
-            'location' => auth()->user()->locations()->findOrFail($location),
+            'location' => $request->user()->assignedLocations()->findOrFail($location),
         ]);
     }
 
     public function update(Request $request, int $location, AuditLogger $auditLogger): RedirectResponse
     {
-        $record = $request->user()->locations()->findOrFail($location);
+        $record = $request->user()->assignedLocations()->findOrFail($location);
         $oldValues = $this->trackedValues($record);
         $record->update($this->validatedLocation($request));
 
@@ -115,5 +121,10 @@ class LocationController extends Controller
             'jam_operasional' => $location->jam_operasional,
             'status' => $location->status,
         ];
+    }
+
+    private function requireExistingAssignment(Request $request): void
+    {
+        abort_unless($request->user()->assignedLocations()->exists(), 403);
     }
 }

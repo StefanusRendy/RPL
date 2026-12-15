@@ -33,7 +33,13 @@ class Location extends Model
 
     public function operators(): BelongsToMany
     {
-        return $this->belongsToMany(User::class, 'operator_location', 'id_locations', 'id_user')
-            ->withTimestamps();
+        return $this->belongsToMany(
+            User::class,
+            'operator_location',
+            'id_locations',
+            'id_user',
+            'id_locations',
+            'id_user',
+        )->withTimestamps();
     }
 }

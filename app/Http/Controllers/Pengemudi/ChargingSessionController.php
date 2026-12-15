@@ -5,7 +5,6 @@ namespace App\Http\Controllers\Pengemudi;
 use App\Http\Controllers\Controller;
 use App\Models\Charger;
 use App\Models\ChargingSession;
-use App\Models\Payment;
 use App\Models\Tariff;
 use App\Models\User;
 use App\Models\Vehicle;
@@ -18,6 +17,8 @@ use Illuminate\Validation\ValidationException;
 
 class ChargingSessionController extends Controller
 {
+    private const SIMULATION_DURATION_SECONDS = 20;
+
     public function start(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -25,12 +26,19 @@ class ChargingSessionController extends Controller
             'target_energy_kwh' => ['required', 'numeric', 'between:0.5,100'],
         ]);
 
-        [$session, $location] = DB::transaction(function () use ($request, $validated): array {
+        [$session, $operators] = DB::transaction(function () use ($request, $validated): array {
             $user = User::query()->lockForUpdate()->findOrFail($request->user()->id_user);
 
             if ($user->chargingSessions()->where('status', 'berlangsung')->exists()) {
                 throw ValidationException::withMessages([
                     'charger_id' => 'Selesaikan sesi pengisian yang sedang berlangsung terlebih dahulu.',
+                ]);
+            }
+
+            $vehicle = Vehicle::query()->where('id_user', $user->id_user)->first();
+            if (! $vehicle) {
+                throw ValidationException::withMessages([
+                    'charger_id' => 'Tambahkan kendaraan sebelum memulai sesi pengisian.',
                 ]);
             }
 
@@ -48,13 +56,6 @@ class ChargingSessionController extends Controller
             if ($charger->location->status !== 'buka') {
                 throw ValidationException::withMessages([
                     'charger_id' => 'Lokasi ini sedang tidak beroperasi.',
-                ]);
-            }
-
-            $vehicle = Vehicle::query()->where('id_user', $user->id_user)->first();
-            if (! $vehicle) {
-                throw ValidationException::withMessages([
-                    'charger_id' => 'Tambahkan kendaraan sebelum memulai sesi pengisian.',
                 ]);
             }
 
@@ -77,40 +78,49 @@ class ChargingSessionController extends Controller
                 ]);
             }
 
-            $session = ChargingSession::create([
-                'id_user' => $user->id_user,
+            $session = $user->chargingSessions()->create([
                 'id_charger' => $charger->id_charger,
                 'id_vehicle' => $vehicle->id_vehicle,
                 'id_tariff' => $tariff->id_tariff,
                 'waktu_mulai' => now(),
                 'energi_kwh' => 0,
-                'target_energi_kwh' => round((float) $validated['target_energy_kwh'], 2),
+                'target_energi_kwh' => $validated['target_energy_kwh'],
                 'total_biaya' => 0,
                 'status' => 'berlangsung',
             ]);
 
             $charger->update(['status' => 'digunakan']);
 
-            return [$session, $charger->location];
+            $operators = $charger->location->operators()
+                ->where('peran', 'operator')
+                ->where('status_akun', 'aktif')
+                ->get();
+
+            return [$session->load(['charger.location', 'tariff']), $operators];
         });
 
         $request->user()->notify(new ChargingStatusNotification(
+            'charging.started',
             'Sesi pengisian dimulai',
-            'Simulasi pengisian di '.$location->nama_lokasi.' telah dimulai.',
+            'Pengisian dimulai di '.$session->charger->location->nama_lokasi.'.',
             route('pengemudi.dashboard'),
         ));
 
-        foreach ($location->operators()->where('peran', 'operator')->get() as $operator) {
+        foreach ($operators as $operator) {
             $operator->notify(new ChargingStatusNotification(
+                'charging.started',
                 'Sesi pengisian baru',
-                'Simulasi pengisian dimulai di '.$location->nama_lokasi.'.',
+                'Pengemudi memulai sesi pengisian di '.$session->charger->location->nama_lokasi.'.',
                 route('operator.dashboard'),
             ));
         }
 
         return response()->json([
             'session_id' => $session->id_session,
-            'station' => $location->nama_lokasi,
+            'station' => $session->charger->location->nama_lokasi,
+            'charger' => $session->charger->kode_perangkat,
+            'power_kw' => (float) $session->charger->daya_kw,
+            ...$this->progressData($session),
         ], 201);
     }
 
@@ -122,17 +132,21 @@ class ChargingSessionController extends Controller
                 ->lockForUpdate()
                 ->findOrFail($session);
 
-            return $this->refreshProgress($record);
+            if ($record->status !== 'berlangsung') {
+                abort(404);
+            }
+
+            return $this->progressData($record);
         });
 
         return response()->json($progress);
     }
 
-    public function stop(Request $request, int $session): RedirectResponse
+    public function stop(Request $request, int $session): JsonResponse|RedirectResponse
     {
-        [$record, $payment] = DB::transaction(function () use ($request, $session): array {
+        $checkout = DB::transaction(function () use ($request, $session): array {
             $record = $request->user()->chargingSessions()
-                ->with(['charger', 'tariff'])
+                ->with(['charger.location', 'tariff'])
                 ->lockForUpdate()
                 ->findOrFail($session);
 
@@ -142,85 +156,86 @@ class ChargingSessionController extends Controller
                 ]);
             }
 
-            $this->refreshProgress($record);
+            $progress = $this->progressData($record);
+            $completedAt = now();
             $record->update([
-                'waktu_selesai' => now(),
+                'waktu_selesai' => $completedAt,
+                'energi_kwh' => $progress['energy_kwh'],
+                'total_biaya' => $progress['amount'],
                 'status' => 'selesai',
             ]);
 
-            $record->charger()->update(['status' => 'tersedia']);
-            $payment = Payment::create([
-                'id_session' => $record->id_session,
-                'metode' => 'simulasi lokal',
-                'jumlah' => $record->total_biaya,
-                'status' => 'pending',
-                'referensi_gateway' => 'LOCAL-DEMO-'.$record->id_session,
-            ]);
+            if ($record->charger->status === 'digunakan') {
+                $record->charger->update(['status' => 'tersedia']);
+            }
 
-            return [$record->fresh(['charger.location', 'tariff']), $payment];
+            return [
+                'invoice' => 'EVCH-'.str_pad((string) $record->id_session, 8, '0', STR_PAD_LEFT),
+                'station' => $record->charger->location->nama_lokasi,
+                'charger' => $record->charger->kode_perangkat,
+                'completed_at' => $completedAt->toIso8601String(),
+                'duration_minutes' => (int) ceil($record->waktu_mulai->diffInSeconds($completedAt) / 60),
+                'energy_kwh' => $progress['energy_kwh'],
+                'tariff' => (float) $record->tariff->harga_per_kwh,
+                'energy_cost' => $progress['energy_cost'],
+                'minimum_adjustment' => $progress['minimum_adjustment'],
+                'parking_fee' => $progress['parking_fee'],
+                'amount' => $progress['amount'],
+                'managed_station' => true,
+                'session_id' => $record->id_session,
+                'location_id' => $record->charger->id_locations,
+                'charger_id' => $record->id_charger,
+                'tariff_id' => $record->id_tariff,
+                'vehicle_id' => $record->id_vehicle,
+            ];
         });
 
+        $request->session()->put('pengemudi.checkout', $checkout);
         $request->user()->notify(new ChargingStatusNotification(
+            'charging.completed',
             'Sesi pengisian selesai',
-            'Sesi selesai. Tagihan simulasi menunggu konfirmasi pembayaran.',
+            'Sesi selesai. Tagihan siap diperiksa.',
             route('pengemudi.payment'),
         ));
 
-        $request->session()->put('pengemudi.checkout', [
-            'invoice' => 'EVCH-'.str_pad((string) $record->id_session, 8, '0', STR_PAD_LEFT),
-            'station' => $record->charger->location->nama_lokasi,
-            'charger' => $record->charger->kode_perangkat,
-            'completed_at' => $record->waktu_selesai->toIso8601String(),
-            'duration_minutes' => $record->waktu_mulai->diffInMinutes($record->waktu_selesai),
-            'energy_kwh' => $record->energi_kwh,
-            'tariff' => $record->tariff->harga_per_kwh,
-            'energy_cost' => round($record->energi_kwh * $record->tariff->harga_per_kwh, 2),
-            'minimum_adjustment' => max(0, $record->tariff->biaya_minimum - round($record->energi_kwh * $record->tariff->harga_per_kwh, 2)),
-            'parking_fee' => $record->tariff->biaya_parkir,
-            'amount' => $payment->jumlah,
-            'managed_station' => true,
-            'session_id' => $record->id_session,
-            'payment_id' => $payment->id_payment,
-        ]);
+        if ($request->expectsJson()) {
+            return response()->json(['redirect_url' => route('pengemudi.payment')]);
+        }
 
         return redirect()->route('pengemudi.payment');
     }
 
-    private function refreshProgress(ChargingSession $session): array
+    private function progressData(ChargingSession $session): array
     {
-        if ($session->status === 'berlangsung') {
-            $elapsedSeconds = $session->waktu_mulai->diffInSeconds(now());
-            $energy = round(min(
-                $session->target_energi_kwh,
-                max($session->energi_kwh, $elapsedSeconds * $session->charger->daya_kw / 3600),
-            ), 2);
-            $energyCost = round($energy * $session->tariff->harga_per_kwh, 2);
-            $amount = round(
-                $energyCost
-                    + max(0, $session->tariff->biaya_minimum - $energyCost)
-                    + $session->tariff->biaya_parkir,
-                2,
-            );
+        $elapsedSeconds = max(0, $session->waktu_mulai->diffInSeconds(now()));
+        $targetEnergy = (float) $session->target_energi_kwh;
+        $progress = min(1, $elapsedSeconds / self::SIMULATION_DURATION_SECONDS);
+        $progressPercent = round($progress * 100, 1);
+        $energy = round($targetEnergy * $progress, 2);
+        $secondsRemaining = (int) ceil((1 - $progress) * self::SIMULATION_DURATION_SECONDS);
+        $energyCost = round($energy * (float) $session->tariff->harga_per_kwh, 2);
+        $minimumAdjustment = max(0, (float) $session->tariff->biaya_minimum - $energyCost);
+        $parkingFee = (float) $session->tariff->biaya_parkir;
+        $amount = round($energyCost + $minimumAdjustment + $parkingFee, 2);
+
+        if (
+            (float) $session->energi_kwh !== $energy
+            || (float) $session->total_biaya !== $amount
+        ) {
             $session->update([
                 'energi_kwh' => $energy,
                 'total_biaya' => $amount,
             ]);
-        } else {
-            $energy = $session->energi_kwh;
-            $amount = $session->total_biaya;
         }
 
         return [
-            'session_id' => $session->id_session,
-            'status' => $session->status,
+            'target_energy_kwh' => $targetEnergy,
             'energy_kwh' => $energy,
-            'target_energy_kwh' => $session->target_energi_kwh,
-            'progress_percent' => round($energy / $session->target_energi_kwh * 100, 1),
-            'estimated_minutes_remaining' => (int) ceil(
-                max(0, $session->target_energi_kwh - $energy)
-                / max(0.1, $session->charger->daya_kw)
-                * 60,
-            ),
+            'progress_percent' => $progressPercent,
+            'estimated_seconds_remaining' => $secondsRemaining,
+            'energy_cost' => $energyCost,
+            'minimum_adjustment' => $minimumAdjustment,
+            'parking_fee' => $parkingFee,
             'amount' => $amount,
             'simulation' => true,
         ];

@@ -7,6 +7,7 @@ use App\Services\OperationalReportService;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
@@ -16,10 +17,12 @@ class ReportController extends Controller
 {
     public function index(Request $request, OperationalReportService $reportService): View
     {
-        $locationIds = $request->user()->locations()->pluck('locations.id_locations')->all();
-        $filters = $this->validatedFilters($request, $locationIds);
-        $filters['scope_location_ids'] = $locationIds;
+        $filters = $this->validatedFilters($request);
+        $locationIds = $request->user()->assignedLocations()->pluck('locations.id_locations');
+        $this->assertAssignedFilters($filters, $locationIds);
+        $filters['assigned_location_ids'] = $locationIds->all();
         $period = $this->period($filters);
+        $this->markFailedPaymentsReviewed($request, $locationIds, $period);
         $summaryRows = $reportService->rows($filters, $period['from'], $period['until']);
         $faults = $reportService->faults($filters);
         $transactions = $this->transactionQuery($filters, $period['from'], $period['until'])
@@ -33,8 +36,13 @@ class ReportController extends Controller
                 'payment_status' => $filters['payment_status'] ?? '',
                 'search' => $filters['search'] ?? '',
             ],
-            'locations' => DB::table('locations')->whereIn('id_locations', $locationIds)->orderBy('nama_lokasi')->get(['id_locations', 'nama_lokasi']),
-            'chargers' => DB::table('chargers')->whereIn('id_locations', $locationIds)->orderBy('kode_perangkat')->get(['id_charger', 'id_locations', 'kode_perangkat']),
+            'locations' => $request->user()->assignedLocations()
+                ->orderBy('locations.nama_lokasi')
+                ->get(['locations.id_locations', 'locations.nama_lokasi']),
+            'chargers' => DB::table('chargers')
+                ->whereIn('id_locations', $locationIds)
+                ->orderBy('kode_perangkat')
+                ->get(['id_charger', 'id_locations', 'kode_perangkat']),
             'transactions' => $transactions,
             'usageRows' => $summaryRows,
             'faults' => $faults,
@@ -49,11 +57,39 @@ class ReportController extends Controller
         ]);
     }
 
+    private function markFailedPaymentsReviewed(
+        Request $request,
+        Collection $locationIds,
+        array $period,
+    ): void {
+        $failedPaymentIds = DB::table('payments as p')
+            ->join('charging_sessions as s', 's.id_session', '=', 'p.id_session')
+            ->join('chargers as c', 'c.id_charger', '=', 's.id_charger')
+            ->whereIn('c.id_locations', $locationIds)
+            ->whereIn('p.status', ['gagal', 'kadaluarsa'])
+            ->whereDate('s.waktu_mulai', '>=', $period['from'])
+            ->whereDate('s.waktu_mulai', '<=', $period['until'])
+            ->pluck('p.id_payment')
+            ->map(fn (int $id): string => (string) $id)
+            ->all();
+
+        $reviewedPaymentIds = array_map(
+            'strval',
+            $request->session()->get('operator.reviewed_failed_payment_ids', []),
+        );
+
+        $request->session()->put(
+            'operator.reviewed_failed_payment_ids',
+            array_values(array_unique([...$reviewedPaymentIds, ...$failedPaymentIds])),
+        );
+    }
+
     public function export(Request $request, OperationalReportService $reportService): StreamedResponse
     {
-        $locationIds = $request->user()->locations()->pluck('locations.id_locations')->all();
-        $filters = $this->validatedFilters($request, $locationIds);
-        $filters['scope_location_ids'] = $locationIds;
+        $filters = $this->validatedFilters($request);
+        $locationIds = $request->user()->assignedLocations()->pluck('locations.id_locations');
+        $this->assertAssignedFilters($filters, $locationIds);
+        $filters['assigned_location_ids'] = $locationIds->all();
         $period = $this->period($filters);
         $transactions = $this->transactionQuery($filters, $period['from'], $period['until'])->get();
         $faults = $reportService->faults($filters);
@@ -136,7 +172,7 @@ class ReportController extends Controller
             ->join('users as u', 'u.id_user', '=', 's.id_user')
             ->join('chargers as c', 'c.id_charger', '=', 's.id_charger')
             ->join('locations as l', 'l.id_locations', '=', 'c.id_locations')
-            ->whereIn('l.id_locations', $filters['scope_location_ids'])
+            ->when(array_key_exists('assigned_location_ids', $filters), fn ($query) => $query->whereIn('l.id_locations', $filters['assigned_location_ids']))
             ->whereBetween('s.waktu_mulai', [$from, $until])
             ->where('s.status', 'selesai')
             ->when($filters['location_id'] ?? null, fn ($query, $id) => $query->where('l.id_locations', $id))
@@ -173,5 +209,25 @@ class ReportController extends Controller
         return preg_match('/^[\x00-\x20]*[=+\-@]/', $value ?? '') === 1
             ? "'".$value
             : ($value ?? '');
+    }
+
+    private function assertAssignedFilters(array $filters, Collection $locationIds): void
+    {
+        if (
+            isset($filters['location_id'])
+            && ! $locationIds->contains((int) $filters['location_id'])
+        ) {
+            abort(404);
+        }
+
+        if (
+            isset($filters['charger_id'])
+            && ! DB::table('chargers')
+                ->whereIn('id_locations', $locationIds)
+                ->where('id_charger', $filters['charger_id'])
+                ->exists()
+        ) {
+            abort(404);
+        }
     }
 }

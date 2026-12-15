@@ -80,13 +80,8 @@ class OperationalAuditObserver
             ]);
         }
 
-        if (
-            $model instanceof Charger
-            && array_key_exists('status', $changes)
-            && in_array($changes['status'], ['rusak', 'maintenance'], true)
-            && ! in_array($oldValues['status'] ?? null, ['rusak', 'maintenance'], true)
-        ) {
-            $this->notifyChargerFault($model, $changes['status']);
+        if ($model instanceof Charger && array_key_exists('status', $changes)) {
+            $this->notifyChargerFault($model, $oldValues['status'] ?? null, $newValues['status']);
         }
     }
 
@@ -122,35 +117,37 @@ class OperationalAuditObserver
         );
     }
 
-    private function notifyChargerFault(Charger $charger, string $status): void
+    private function notifyChargerFault(Charger $charger, ?string $previousStatus, string $status): void
     {
-        $location = Location::query()->findOrFail($charger->id_locations);
-        $message = 'Charger '.$charger->kode_perangkat.' di '.$location->nama_lokasi.' ditandai '.$status.'.';
+        $faultStatuses = ['rusak', 'maintenance'];
 
-        $operators = $location->operators()
-            ->where('users.peran', 'operator')
-            ->where('users.status_akun', 'aktif')
-            ->get();
-
-        foreach ($operators as $operator) {
-            $operator->notify(new ChargingStatusNotification(
-                'Charger bermasalah',
-                $message,
-                route('operator.chargers.index'),
-            ));
+        if (in_array($previousStatus, $faultStatuses, true) || ! in_array($status, $faultStatuses, true)) {
+            return;
         }
 
-        $charger->chargingSessions()
-            ->where('status', 'berlangsung')
-            ->with('user')
-            ->get()
-            ->each(function (ChargingSession $session) use ($charger, $location, $status): void {
-                $session->user?->notify(new ChargingStatusNotification(
-                    'Charger bermasalah',
-                    'Charger '.$charger->kode_perangkat.' di '.$location->nama_lokasi.' ditandai '.$status.'. Hubungi operator terkait.',
-                    route('pengemudi.dashboard'),
+        $charger->loadMissing(['location.operators', 'chargingSessions.user']);
+        $message = 'Charger '.$charger->kode_perangkat.' di '.$charger->location->nama_lokasi
+            .' berubah menjadi '.$status.'.';
+
+        foreach ($charger->location->operators as $operator) {
+            if ($operator->peran === 'operator' && $operator->status_akun === 'aktif') {
+                $operator->notify(new ChargingStatusNotification(
+                    'charger.fault',
+                    'Gangguan charger',
+                    $message,
+                    route('operator.chargers.index'),
                 ));
-            });
+            }
+        }
+
+        foreach ($charger->chargingSessions()->where('status', 'berlangsung')->with('user')->get() as $session) {
+            $session->user->notify(new ChargingStatusNotification(
+                'charger.fault',
+                'Perhatian: charger bermasalah',
+                $message.' Sesi Anda masih tercatat berlangsung.',
+                route('pengemudi.dashboard'),
+            ));
+        }
     }
 
     private function sessionFields(): array

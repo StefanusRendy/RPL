@@ -4,7 +4,6 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class ChargingSession extends Model
 {
@@ -30,15 +29,10 @@ class ChargingSession extends Model
         return [
             'waktu_mulai' => 'datetime',
             'waktu_selesai' => 'datetime',
-            'energi_kwh' => 'float',
-            'target_energi_kwh' => 'float',
-            'total_biaya' => 'float',
+            'energi_kwh' => 'decimal:2',
+            'target_energi_kwh' => 'decimal:2',
+            'total_biaya' => 'decimal:2',
         ];
-    }
-
-    public function user(): BelongsTo
-    {
-        return $this->belongsTo(User::class, 'id_user', 'id_user');
     }
 
     public function charger(): BelongsTo
@@ -46,18 +40,18 @@ class ChargingSession extends Model
         return $this->belongsTo(Charger::class, 'id_charger', 'id_charger');
     }
 
-    public function vehicle(): BelongsTo
-    {
-        return $this->belongsTo(Vehicle::class, 'id_vehicle', 'id_vehicle');
-    }
-
     public function tariff(): BelongsTo
     {
         return $this->belongsTo(Tariff::class, 'id_tariff', 'id_tariff');
     }
 
-    public function payment(): HasOne
+    public function vehicle(): BelongsTo
     {
-        return $this->hasOne(Payment::class, 'id_session', 'id_session');
+        return $this->belongsTo(Vehicle::class, 'id_vehicle', 'id_vehicle');
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'id_user', 'id_user');
     }
 }

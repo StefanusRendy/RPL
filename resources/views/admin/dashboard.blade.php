@@ -1,7 +1,7 @@
 @extends('admin.layout')
 
 @section('title', 'Beranda')
-@section('page-title', 'Beranda')
+@section('page-title', 'Beranda sistem')
 @section('page-description', 'Pantau akun operator dan kondisi operasional EVChargeHub.')
 
 @section('content')
@@ -35,7 +35,7 @@
 
     <section class="grid gap-4 md:grid-cols-3">
         <a href="{{ route('admin.reports.index') }}" class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-emerald-300 hover:shadow">
-            <p class="text-sm font-semibold text-emerald-700">Laporan</p>
+            <p class="text-sm font-semibold text-emerald-700">Pelaporan</p>
             <h2 class="mt-2 font-bold text-slate-900">Laporan operasional</h2>
             <p class="mt-1 text-sm text-slate-500">Tinjau penggunaan, pendapatan, dan perangkat bermasalah.</p>
         </a>

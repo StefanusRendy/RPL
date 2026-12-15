@@ -27,9 +27,14 @@
                     </select>
                     <button class="min-h-10 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cari</button>
                 </form>
-                <a href="{{ route('operator.locations.create') }}" class="inline-flex min-h-10 items-center justify-center rounded-xl bg-emerald-700 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-800">Tambah lokasi</a>
+                @if ($hasAssignedLocations)
+                    <a href="{{ route('operator.locations.create') }}" class="inline-flex min-h-10 items-center justify-center rounded-xl bg-emerald-700 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-800">Tambah lokasi</a>
+                @endif
             </div>
         </div>
+        @if (! $hasAssignedLocations)
+            <p class="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Akun Anda belum memiliki lokasi tugas. Minta administrator menugaskan lokasi terlebih dahulu sebelum menambah lokasi baru.</p>
+        @endif
     </section>
 
     <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">

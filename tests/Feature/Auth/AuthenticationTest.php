@@ -141,7 +141,33 @@ test('users can logout', function () {
 
         $response = $this->actingAs($user)->post('/logout');
 
-        $this->assertGuest();
-        $response->assertRedirect(route('login'));
-    }
+    $this->assertGuest();
+    $response->assertRedirect(route('login', absolute: false));
+});
+
+test('shared dashboard route redirects each role to its own portal', function () {
+    $admin = User::factory()->create(['peran' => 'admin', 'email' => 'route-admin@admin.com']);
+    $operator = User::factory()->create(['peran' => 'operator', 'email' => 'route-operator@operator.com']);
+    $driver = User::factory()->create(['peran' => 'pengemudi']);
+
+    $this->actingAs($admin)
+        ->get(route('dashboard'))
+        ->assertRedirect(route('admin.dashboard'));
+
+    $this->actingAs($operator)
+        ->get(route('dashboard'))
+        ->assertRedirect(route('operator.dashboard'));
+
+    $this->actingAs($driver)
+        ->get(route('dashboard'))
+        ->assertRedirect(route('pengemudi.dashboard'));
+});
+
+test('home page dashboard link points to the role-aware dashboard route', function () {
+    $admin = User::factory()->create(['peran' => 'admin', 'email' => 'home-admin@admin.com']);
+
+    $this->actingAs($admin)
+        ->get('/')
+        ->assertOk()
+        ->assertSee(route('dashboard'), false);
 });

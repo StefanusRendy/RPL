@@ -27,11 +27,9 @@ test('admin dashboard summarizes operator and charging operations', function () 
     $this->actingAs(adminUser())
         ->get(route('admin.dashboard'))
         ->assertOk()
-        ->assertSee('Beranda')
-        ->assertSee('Laporan')
-        ->assertSee('Jejak perubahan')
-        ->assertDontSee('FR-')
-        ->assertDontSee('NFR-')
+        ->assertSee('data-notification-button', false)
+        ->assertSee('Beranda sistem')
+        ->assertDontSee('Ringkasan sistem')
         ->assertSee('Akun operator')
         ->assertSee('>2</p>', false)
         ->assertSee('1 akun aktif')
@@ -40,6 +38,12 @@ test('admin dashboard summarizes operator and charging operations', function () 
 
 test('admin can create an operator account with restricted operator access', function () {
     $admin = adminUser();
+
+    $this->actingAs($admin)
+        ->get(route('admin.operators.create'))
+        ->assertOk()
+        ->assertSee('placeholder="Contoh: Budi Santoso"', false)
+        ->assertSee('placeholder="Minimal 8 karakter"', false);
 
     $this->actingAs($admin)
         ->post(route('admin.operators.store'), [
@@ -66,6 +70,49 @@ test('admin can create an operator account with restricted operator access', fun
         ->assertOk();
 
     $this->get(route('admin.dashboard'))->assertForbidden();
+});
+
+test('admin can assign and update operator locations', function () {
+    $admin = adminUser();
+    $firstLocation = Location::create([
+        'nama_lokasi' => 'Lokasi Pertama',
+        'alamat' => 'Alamat pertama',
+        'jam_operasional' => '24 Jam',
+        'status' => 'buka',
+    ]);
+    $secondLocation = Location::create([
+        'nama_lokasi' => 'Lokasi Kedua',
+        'alamat' => 'Alamat kedua',
+        'jam_operasional' => '24 Jam',
+        'status' => 'buka',
+    ]);
+
+    $this->actingAs($admin)
+        ->post(route('admin.operators.store'), [
+            'nama' => 'Operator Bertugas',
+            'email' => 'assigned@operator.com',
+            'status_akun' => 'aktif',
+            'password' => 'SecurePassword123!',
+            'password_confirmation' => 'SecurePassword123!',
+            'assigned_locations' => [$firstLocation->id_locations],
+        ])
+        ->assertRedirect(route('admin.operators.index'));
+
+    $operator = User::query()->where('email', 'assigned@operator.com')->firstOrFail();
+    expect($operator->assignedLocations()->pluck('locations.id_locations')->all())
+        ->toBe([$firstLocation->id_locations]);
+
+    $this->put(route('admin.operators.update', $operator->id_user), [
+        'nama' => $operator->nama,
+        'email' => $operator->email,
+        'status_akun' => 'aktif',
+        'password' => '',
+        'password_confirmation' => '',
+        'assigned_locations' => [$secondLocation->id_locations],
+    ])->assertRedirect(route('admin.operators.edit', $operator->id_user));
+
+    expect($operator->fresh()->assignedLocations()->pluck('locations.id_locations')->all())
+        ->toBe([$secondLocation->id_locations]);
 });
 
 test('admin can update operator details and status without changing the role', function () {

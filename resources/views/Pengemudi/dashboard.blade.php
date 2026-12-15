@@ -3,20 +3,20 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>Beranda Dashboard - EVChargeHub</title>
     <!-- Tailwind CSS & Alpine.js -->
     <script src="https://cdn.tailwindcss.com"></script>
     <script>window.evChargeStations = @js($stations);</script>
     <script>window.evChargeVehicleConnectors = @js($compatibleConnectors);</script>
+    <script>window.evActiveSession = @js($activeSessionData);</script>
     <script>
-        window.evChargingRoutes = {
+        window.evChargingEndpoints = {
             start: @js(route('pengemudi.charging.start')),
-            progress: @js(route('pengemudi.charging.progress', ['session' => '__SESSION__'])),
-            stop: @js(route('pengemudi.charging.stop', ['session' => '__SESSION__'])),
-            finish: @js(route('pengemudi.charging.finish'))
+            progress: @js(route('pengemudi.charging.progress', ['session' => 'SESSION_ID'])),
+            stop: @js(route('pengemudi.charging.stop', ['session' => 'SESSION_ID']))
         };
     </script>
-    <meta name="csrf-token" content="{{ csrf_token() }}">
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
     
     <!-- Leaflet CSS untuk Peta Interaktif -->
@@ -26,28 +26,35 @@
       x-data="{ 
           sidebarOpen: false, 
           modalPortOpen: false, 
-          selectedStation: '', 
+          selectedStation: window.evActiveSession ? window.evActiveSession.station : '',
           selectedPort: null,
           sessionId: null,
           stationNotice: '',
-          locationNotice: 'Aktifkan lokasi untuk melihat jarak dan mengurutkan stasiun terdekat.',
-          userCoordinates: null,
-          distanceFilter: 'semua',
+          sessionNotice: '',
           vehicleConnector: $el.dataset.vehicleConnector,
           compatibleConnectors: window.evChargeVehicleConnectors,
-          isCharging: false,
+          isCharging: Boolean(window.evActiveSession),
+          sessionId: window.evActiveSession ? window.evActiveSession.session_id : null,
+          targetEnergyKwh: window.evActiveSession ? window.evActiveSession.target_energy_kwh : 20,
           batteryProgress: 0,
+          progressTarget: 0,
+          progressAnimationTimer: null,
           energyCharged: 0,
-          targetEnergy: 10,
+          estimatedCost: 0,
           timeRemaining: 0,
+          starting: false,
+          finishing: false,
+          localLastUpdated: Date.now(),
           timer: null,
           stationSearch: '',
           stationFilter: 'semua',
+          userCoords: null,
+          locationStatus: 'idle',
           stations: window.evChargeStations,
           get filteredStations() {
               const query = this.stationSearch.trim().toLowerCase();
 
-              return this.stations.filter((station) => {
+              const filtered = this.stations.filter((station) => {
                   const matchesQuery = !query || `${station.name} ${station.address}`.toLowerCase().includes(query);
                   const availablePorts = this.availablePortCount(station);
                   const matchesFilter = this.stationFilter === 'semua'
@@ -65,6 +72,83 @@
 
                   return first.name.localeCompare(second.name);
               });
+
+              if (!this.userCoords) {
+                  return filtered;
+              }
+
+              return [...filtered].sort((a, b) => {
+                  const distA = this.stationDistanceKm(a);
+                  const distB = this.stationDistanceKm(b);
+
+                  if (distA === null && distB === null) return 0;
+                  if (distA === null) return 1;
+                  if (distB === null) return -1;
+
+                  return distA - distB;
+              });
+          },
+          requestUserLocation() {
+              if (!navigator.geolocation) {
+                  this.userCoords = null;
+                  this.locationStatus = 'unsupported';
+                  return;
+              }
+
+              this.locationStatus = 'requesting';
+              navigator.geolocation.getCurrentPosition(
+                  (position) => {
+                      this.userCoords = [position.coords.latitude, position.coords.longitude];
+                      this.locationStatus = 'granted';
+                      window.evUserCoords = this.userCoords;
+                      window.dispatchEvent(new CustomEvent('user-location-updated', { detail: this.userCoords }));
+                  },
+                  () => {
+                      this.userCoords = null;
+                      this.locationStatus = 'denied';
+                  },
+                  { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+              );
+          },
+          stationDistanceKm(station) {
+              if (!this.userCoords || !Array.isArray(station.coords) || station.coords.length < 2) {
+                  return null;
+              }
+
+              const toRad = (deg) => (deg * Math.PI) / 180;
+              const [lat1, lon1] = this.userCoords;
+              const [lat2, lon2] = station.coords;
+              const dLat = toRad(lat2 - lat1);
+              const dLon = toRad(lon2 - lon1);
+              const a = Math.sin(dLat / 2) ** 2
+                  + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+
+              return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+          },
+          distanceLabel(station) {
+              const km = this.stationDistanceKm(station);
+
+              if (km === null) {
+                  return '';
+              }
+
+              if (km < 1) {
+                  return `${Math.round(km * 1000)} m`;
+              }
+
+              return `${new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 }).format(km)} km`;
+          },
+          powerRangeLabel(station) {
+              const powers = [...new Set(station.ports.map((port) => Number(port.power_kw)).filter((kw) => kw > 0))]
+                  .sort((a, b) => a - b);
+
+              if (!powers.length) {
+                  return '';
+              }
+
+              return powers.length === 1
+                  ? `${powers[0]} kW`
+                  : `${powers[0]}–${powers[powers.length - 1]} kW`;
           },
           requestLocation() {
               if (!navigator.geolocation) {
@@ -131,15 +215,71 @@
               return station.ports.filter((port) => port.status === 'tersedia'
                   && (!this.compatibleConnectors.length || this.compatibleConnectors.includes(port.connector))).length;
           },
+          stationAvailabilityLabel(station) {
+              const statuses = station.ports.map((port) => port.status);
+              const availableCount = this.availablePortCount(station);
+              let faultLabel = null;
+
+              if (statuses.includes('rusak') && statuses.includes('maintenance')) {
+                  faultLabel = 'Ada port rusak/maintenance';
+              } else if (statuses.includes('rusak')) {
+                  faultLabel = 'Ada port rusak';
+              } else if (statuses.includes('maintenance')) {
+                  faultLabel = 'Ada port maintenance';
+              }
+
+              if (faultLabel && availableCount > 0) {
+                  return `${faultLabel} · ${availableCount} port cocok tersedia`;
+              }
+              if (faultLabel) {
+                  return faultLabel;
+              }
+
+              if (!this.stationSupportsVehicle(station)) {
+                  return 'Tidak cocok';
+              }
+
+              if (availableCount > 0) {
+                  return `${availableCount} port cocok tersedia`;
+              }
+
+              const compatibleStatuses = station.ports
+                  .filter((port) =>
+                      !this.compatibleConnectors.length || this.compatibleConnectors.includes(port.connector))
+                  .map((port) => port.status);
+
+              if (compatibleStatuses.includes('digunakan')) {
+                  return 'Port cocok sedang digunakan';
+              }
+
+              return 'Port cocok sedang penuh';
+          },
+          stationAvailabilityClass(station) {
+              const statuses = station.ports.map((port) => port.status);
+
+              if (statuses.includes('rusak') || statuses.includes('maintenance')) {
+                  return 'bg-amber-50 text-amber-800';
+              }
+
+              if (!this.stationSupportsVehicle(station)) {
+                  return 'bg-slate-200 text-slate-700';
+              }
+              if (this.availablePortCount(station) > 0) {
+                  return 'bg-emerald-50 text-emerald-800';
+              }
+
+              return 'bg-amber-50 text-amber-800';
+          },
+          portIsCompatible(port) {
+              return !this.compatibleConnectors.length || this.compatibleConnectors.includes(port.connector);
+          },
           connectorTypes(station) {
               return [...new Set(station.ports.map((port) => port.connector))];
           },
           selectedPorts() {
               const station = this.stations.find((item) => item.name === this.selectedStation);
 
-              return station
-                  ? station.ports.filter((port) => !this.compatibleConnectors.length || this.compatibleConnectors.includes(port.connector))
-                  : [];
+              return station ? station.ports : [];
           },
           selectStation(station) {
               this.stationNotice = '';
@@ -177,94 +317,178 @@
               const station = this.stations.find((item) => item.name === name);
               if (station) this.selectStation(station);
           },
-          async startCharging(port) {
-              this.selectedPort = port;
-              this.stationNotice = '';
+          init() {
+              this.requestUserLocation();
 
-              if (!this.selectedStationDetails().managed) {
-                  this.isCharging = true;
-                  this.modalPortOpen = false;
-                  this.energyCharged = 0;
-                  this.batteryProgress = 0;
-                  document.getElementById('active-stop-form').action = window.evChargingRoutes.finish;
-                  this.timer = setInterval(() => {
-                      this.energyCharged = Math.min(this.targetEnergy, +(this.energyCharged + 0.2).toFixed(1));
-                      this.batteryProgress = Math.min(100, Math.round(this.energyCharged / this.targetEnergy * 100));
-                      this.timeRemaining = Math.ceil((this.targetEnergy - this.energyCharged) / 0.2 * 0.05);
-                  }, 3000);
+              if (!window.evActiveSession) return;
+
+              const station = this.stations.find((item) => item.name === window.evActiveSession.station);
+              this.selectedPort = station
+                  ? station.ports.find((item) => item.id === window.evActiveSession.charger_id)
+                  : null;
+              this.selectedPort = this.selectedPort || {
+                  id: window.evActiveSession.charger_id,
+                  name: window.evActiveSession.charger,
+                  connector: window.evActiveSession.connector,
+                  power_kw: window.evActiveSession.power_kw,
+                  status: 'digunakan'
+              };
+              this.startProgressPolling();
+          },
+          formatMoney(amount) {
+              return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(Math.round(amount || 0));
+          },
+          applyProgress(progress) {
+              this.targetEnergyKwh = Number(progress.target_energy_kwh);
+              this.progressTarget = Math.max(1, Number(progress.progress_percent));
+              this.batteryProgress = Math.max(1, this.batteryProgress);
+              this.energyCharged = Number(progress.energy_kwh);
+              this.timeRemaining = Number(progress.estimated_seconds_remaining);
+              this.estimatedCost = Number(progress.amount);
+              this.animateProgress();
+          },
+          animateProgress() {
+              if (this.progressAnimationTimer) {
+                  window.clearInterval(this.progressAnimationTimer);
+              }
+
+              if (this.batteryProgress >= this.progressTarget) {
+                  this.progressAnimationTimer = null;
                   return;
               }
 
-              try {
-                  const response = await fetch(window.evChargingRoutes.start, {
-                      method: 'POST',
-                      headers: {
-                          'Content-Type': 'application/json',
-                          'Accept': 'application/json',
-                          'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content
-                      },
-                      body: JSON.stringify({
-                          charger_id: port.id,
-                          target_energy_kwh: this.targetEnergy
-                      })
-                  });
-                  const result = await response.json();
-
-                  if (!response.ok) {
-                      const firstError = Object.values(result.errors || {})[0];
-                      this.stationNotice = firstError ? firstError[0] : (result.message || 'Sesi tidak dapat dimulai.');
+              this.progressAnimationTimer = window.setInterval(() => {
+                  if (this.batteryProgress >= this.progressTarget) {
+                      window.clearInterval(this.progressAnimationTimer);
+                      this.progressAnimationTimer = null;
                       return;
                   }
 
-                  this.sessionId = result.session_id;
-                  this.isCharging = true;
-                  this.modalPortOpen = false;
-                  port.status = 'digunakan';
-                  document.getElementById('active-stop-form').action = window.evChargingRoutes.stop.replace('__SESSION__', this.sessionId);
-                  await this.refreshProgress();
-                  this.timer = setInterval(() => this.refreshProgress(), 3000);
-              } catch (error) {
-                  console.error(error);
-                  this.stationNotice = 'Sesi gagal dimulai karena koneksi tidak tersedia. Coba kembali.';
-              }
+                  this.batteryProgress = Math.min(this.progressTarget, this.batteryProgress + 1);
+              }, 200);
+          },
+          progressUrl(sessionId) {
+              return window.evChargingEndpoints.progress.replace('SESSION_ID', sessionId);
+          },
+          stopUrl(sessionId) {
+              return window.evChargingEndpoints.stop.replace('SESSION_ID', sessionId);
+          },
+          startProgressPolling() {
+              if (this.timer) window.clearInterval(this.timer);
+              this.refreshProgress();
+              this.timer = window.setInterval(() => this.refreshProgress(), 1000);
           },
           async refreshProgress() {
               if (!this.sessionId) {
+                  const elapsedSeconds = Math.max(0, Date.now() - this.localLastUpdated) / 1000;
+                  const progress = Math.min(1, elapsedSeconds / 20);
+                  this.progressTarget = Math.max(1, progress * 100);
+                  this.energyCharged = Number((this.targetEnergyKwh * progress).toFixed(2));
+                  this.timeRemaining = Math.ceil(Math.max(0, 20 - elapsedSeconds));
+                  const station = this.selectedStationDetails();
+                  this.estimatedCost = this.energyCharged * Number(station?.tariff?.rate || 2467);
+                  this.animateProgress();
                   return;
               }
 
               try {
-                  const response = await fetch(window.evChargingRoutes.progress.replace('__SESSION__', this.sessionId), {
+                  const response = await fetch(this.progressUrl(this.sessionId), {
                       headers: { 'Accept': 'application/json' }
                   });
-                  const result = await response.json();
+                  const progress = await response.json().catch(() => null);
 
                   if (!response.ok) {
-                      clearInterval(this.timer);
-                      this.stationNotice = result.message || 'Status sesi tidak dapat diperbarui.';
-                      return;
+                      throw new Error(progress?.message || 'Progres sesi tidak dapat dimuat.');
                   }
 
-                  this.energyCharged = result.energy_kwh;
-                  this.targetEnergy = result.target_energy_kwh;
-                  this.batteryProgress = result.progress_percent;
-                  this.timeRemaining = result.estimated_minutes_remaining;
+                  this.applyProgress(progress);
               } catch (error) {
-                  console.error(error);
-                  this.stationNotice = 'Status sesi sementara tidak dapat diperbarui. Data tersimpan di server.';
+                  this.sessionNotice = error.message || 'Progres sesi tidak dapat dimuat.';
               }
           },
-          stopCharging() {
-              clearInterval(this.timer);
-              const form = document.getElementById('active-stop-form');
+          async startCharging(port) {
+              if (this.starting) return;
 
-              if (!this.selectedStationDetails().managed) {
-                  form.querySelector('[name=station]').value = this.selectedStation;
-                  form.querySelector('[name=charger]').value = this.selectedPort.id;
-                  form.querySelector('[name=energy_kwh]').value = Math.max(0.1, this.energyCharged);
+              this.starting = true;
+              this.sessionNotice = '';
+              this.selectedPort = port;
+              try {
+                  if (this.selectedStationDetails()?.managed) {
+                      const response = await fetch(window.evChargingEndpoints.start, {
+                          method: 'POST',
+                          headers: {
+                              'Accept': 'application/json',
+                              'Content-Type': 'application/json',
+                              'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content
+                          },
+                          body: JSON.stringify({
+                              charger_id: port.id,
+                              target_energy_kwh: this.targetEnergyKwh
+                          })
+                      });
+                      const payload = await response.json().catch(() => null);
+
+                      if (!response.ok) {
+                          const validationMessage = payload?.errors
+                              ? Object.values(payload.errors)[0][0]
+                              : null;
+                          throw new Error(validationMessage || payload?.message || 'Sesi pengisian tidak dapat dimulai.');
+                      }
+
+                      this.sessionId = payload.session_id;
+                      port.status = 'digunakan';
+                      this.applyProgress(payload);
+                  } else {
+                      this.sessionId = null;
+                      this.energyCharged = 0;
+                      this.batteryProgress = 1;
+                      this.progressTarget = 1;
+                      this.localLastUpdated = Date.now();
+                  }
+                  this.isCharging = true;
+                  this.modalPortOpen = false;
+                  this.startProgressPolling();
+              } catch (error) {
+                  this.sessionNotice = error.message || 'Sesi pengisian tidak dapat dimulai.';
+              } finally {
+                  this.starting = false;
+              }
+          },
+          async stopCharging() {
+              if (!this.sessionId) {
+                  this.$refs.localCheckout.submit();
+                  return;
               }
 
-              form.submit();
+              if (this.finishing) return;
+              this.finishing = true;
+              this.sessionNotice = '';
+
+              try {
+                  const response = await fetch(this.stopUrl(this.sessionId), {
+                      method: 'POST',
+                      headers: {
+                          'Accept': 'application/json',
+                          'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content
+                      }
+                  });
+                  const payload = await response.json().catch(() => null);
+
+                  if (!response.ok) {
+                      const validationMessage = payload?.errors
+                          ? Object.values(payload.errors)[0][0]
+                          : null;
+                      throw new Error(validationMessage || payload?.message || 'Sesi tidak dapat diselesaikan.');
+                  }
+
+                  if (this.timer) window.clearInterval(this.timer);
+                  if (this.progressAnimationTimer) window.clearInterval(this.progressAnimationTimer);
+                  window.location.assign(payload.redirect_url);
+              } catch (error) {
+                  this.sessionNotice = error.message || 'Sesi tidak dapat diselesaikan.';
+              } finally {
+                  this.finishing = false;
+              }
           }
       }"
       @station-select.window="selectStationByName($event.detail)">
@@ -272,63 +496,7 @@
     <div class="min-h-screen flex">
         
         <!-- SIDEBAR UTAMA -->
-        <aside 
-            :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full'"
-            class="fixed inset-y-0 left-0 z-50 w-64 bg-slate-900 text-slate-300 transition-transform duration-300 ease-in-out md:relative md:translate-x-0 shadow-xl flex flex-col justify-between border-r border-slate-800">
-            
-            <div>
-                <!-- Brand Header -->
-                <div class="p-6 flex justify-between items-center border-b border-slate-800/80">
-                    <div class="flex items-center gap-3">
-                        <div class="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 font-bold text-lg shadow-inner">⚡</div>
-                        <div>
-                            <h1 class="text-base font-bold text-white tracking-wide leading-tight">EVChargeHub</h1>
-                            <span class="text-[10px] text-emerald-400 font-medium tracking-wider uppercase">Portal Pengemudi</span>
-                        </div>
-                    </div>
-                    <button @click="sidebarOpen = false" class="md:hidden text-slate-400 hover:text-white p-1">✕</button>
-                </div>
-
-                <!-- Navigation Links -->
-                <nav class="p-4 space-y-1.5 text-sm font-medium">
-                    <a href="{{ route('pengemudi.dashboard') }}" class="flex items-center gap-3 px-4 py-3 bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 rounded-xl transition shadow-sm">
-                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
-                        <span>Beranda</span>
-                    </a>
-                    <a href="{{ route('pengemudi.vehicle.edit') }}" class="flex items-center gap-3 px-4 py-3 text-slate-400 hover:bg-slate-800/60 hover:text-white rounded-xl transition">
-                        <span aria-hidden="true">🚘</span><span>Kendaraan</span>
-                    </a>
-                    <a href="{{ route('pengemudi.riwayat') }}" class="flex items-center gap-3 px-4 py-3 text-slate-400 hover:bg-slate-800/60 hover:text-white rounded-xl transition">
-                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
-                        <span>Riwayat Pembayaran</span>
-                    </a>
-                    <a href="{{ route('pengemudi.support.index') }}" class="flex items-center gap-3 px-4 py-3 text-slate-400 hover:bg-slate-800/60 hover:text-white rounded-xl transition">
-                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h8m-8 4h5m-9 5 1.5-3A8 8 0 1118 18H9z"/></svg>
-                        <span>Bantuan &amp; Chat</span>
-                    </a>
-                    <a href="{{ route('pengemudi.profile.edit') }}" class="flex items-center gap-3 px-4 py-3 text-slate-400 hover:bg-slate-800/60 hover:text-white rounded-xl transition">
-                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
-                        <span>Profil</span>
-                    </a>
-                </nav>
-            </div>
-
-            <!-- Footer Sidebar -->
-            <div class="p-4 border-t border-slate-800/80 bg-slate-950/40">
-                <div class="flex items-center justify-between text-xs text-slate-400">
-                    <div class="truncate pr-2">
-                        <p class="font-semibold text-slate-200 truncate">{{ Auth::user()->nama }}</p>
-                        <p class="text-[10px] text-emerald-400">Online</p>
-                    </div>
-                    <form method="POST" action="{{ route('logout') }}">
-                        @csrf
-                        <button type="submit" class="p-2 bg-slate-800 hover:bg-red-500/20 text-slate-300 hover:text-red-400 rounded-lg transition" title="Logout">
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
-                        </button>
-                    </form>
-                </div>
-            </div>
-        </aside>
+        @include('Pengemudi.partials.sidebar')
 
         <div x-show="sidebarOpen" @click="sidebarOpen = false" class="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-40 md:hidden" x-transition.opacity></div>
 
@@ -345,6 +513,7 @@
                         <p class="text-sm text-slate-500">Cari stasiun pengisian untuk perjalanan Anda.</p>
                     </div>
                 </div>
+                @include('partials.notification-button')
             </header>
 
             <main class="mx-auto w-full max-w-screen-2xl space-y-6 p-4 sm:p-6 lg:p-8">
@@ -419,40 +588,49 @@
 
                             <div class="space-y-2 bg-slate-950/40 p-4 rounded-2xl border border-slate-800">
                                 <div class="flex justify-between text-xs">
-                                    <span class="text-slate-300 font-medium">Target energi simulasi</span>
+                                    <span class="text-slate-300 font-medium">Progres target energi</span>
                                     <span class="font-bold text-emerald-400 text-sm" x-text="batteryProgress + '%'"></span>
                                 </div>
                                 <div class="w-full bg-slate-800 h-3 rounded-full overflow-hidden p-0.5 border border-slate-700/60">
-                                    <div class="bg-gradient-to-r from-emerald-500 to-teal-400 h-full rounded-full transition-all duration-700" :style="'width: ' + batteryProgress + '%'"></div>
+                                    <div class="bg-gradient-to-r from-emerald-500 to-teal-400 h-full rounded-full transition-all duration-200" :style="'width: ' + batteryProgress + '%'"></div>
                                 </div>
+                                <p class="text-[11px] text-slate-400" x-text="`Target ${Number(targetEnergyKwh).toFixed(1)} kWh`"></p>
                             </div>
 
                             <div class="grid grid-cols-3 gap-3 text-xs">
                                 <div class="bg-slate-950/30 p-3 rounded-xl border border-slate-800/80">
-                                    <span class="text-slate-400 block text-[11px]">Target</span>
-                                    <span class="font-bold text-white text-base mt-0.5 block" x-text="targetEnergy + ' kWh'"></span>
+                                    <span class="text-slate-400 block text-[11px]">Estimasi biaya</span>
+                                    <span class="font-bold text-white text-base mt-0.5 block" x-text="'Rp ' + formatMoney(estimatedCost)"></span>
                                 </div>
                                 <div class="bg-slate-950/30 p-3 rounded-xl border border-slate-800/80">
-                                    <span class="text-slate-400 block text-[11px]">Estimasi sisa</span>
-                                    <span class="font-bold text-white text-base mt-0.5 block" x-text="timeRemaining + ' menit'"></span>
+                                    <span class="text-slate-400 block text-[11px]">Estimasi selesai</span>
+                                    <span class="font-bold text-white text-base mt-0.5 block" x-text="timeRemaining + ' dtk'"></span>
                                 </div>
                                 <div class="bg-slate-950/30 p-3 rounded-xl border border-slate-800/80">
                                     <span class="text-slate-400 block text-[11px]">Energi Masuk</span>
-                                    <span class="font-bold text-emerald-400 text-base mt-0.5 block" x-text="energyCharged + ' kWh'"></span>
+                                    <span class="font-bold text-emerald-400 text-base mt-0.5 block" x-text="Number(energyCharged).toFixed(2) + ' kWh'"></span>
                                 </div>
                             </div>
 
-                            <div class="pt-2 flex justify-end">
-                                <form id="active-stop-form" method="POST" action="#">
+                            <div x-show="sessionNotice" x-cloak class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert" x-text="sessionNotice"></div>
+
+                            <div class="pt-2 flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">
+                                <form x-ref="localCheckout" x-show="!sessionId" method="POST" action="{{ route('pengemudi.charging.finish') }}">
                                     @csrf
-                                    <input type="hidden" name="station" value="">
-                                    <input type="hidden" name="charger" value="">
-                                    <input type="hidden" name="energy_kwh" value="">
+                                    <input type="hidden" name="station" x-bind:value="selectedStation">
+                                    <input type="hidden" name="location_id" x-bind:value="selectedStationDetails()?.location_id || ''">
+                                    <input type="hidden" name="charger" x-bind:value="selectedPort ? selectedPort.id : ''">
+                                    <input type="hidden" name="energy_kwh" x-bind:value="energyCharged">
                                     <button type="button" @click="stopCharging()" class="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-xs font-bold px-5 py-2.5 rounded-xl transition shadow-lg shadow-emerald-500/20">
-                                    <span>Selesai & Lanjut Pembayaran</span>
+                                    <span>Hentikan Charging & Bayar</span>
                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
                                     </button>
                                 </form>
+                                <button x-show="sessionId" type="button" @click="stopCharging()" :disabled="finishing"
+                                    class="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-600 disabled:cursor-wait disabled:opacity-60">
+                                    <span x-text="finishing ? 'Menghentikan...' : 'Hentikan Charging & Bayar'"></span>
+                                    <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
+                                </button>
                             </div>
                         </div>
                     </div>
@@ -492,7 +670,6 @@
                     <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
                         <div>
                             <h3 class="font-bold text-slate-800 text-lg">Peta stasiun pengisian</h3>
-                            <p class="text-sm text-slate-500 mt-1">Jarak adalah garis lurus dari posisi perangkat, bukan estimasi rute jalan.</p>
                         </div>
                         <button type="button" @click="requestLocation()" class="inline-flex min-h-10 items-center justify-center rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800">Gunakan lokasi saya</button>
                     </div>
@@ -508,7 +685,6 @@
                         <div>
                             <h3 class="font-bold text-slate-800 text-lg">Stasiun pengisian</h3>
                         <p class="text-sm text-slate-500">Cari lokasi dan lihat konektor yang sesuai dengan kendaraan Anda.</p>
-                        <p class="mt-1 text-xs text-slate-400">Status port mengikuti katalog aplikasi dan dapat berubah.</p>
                         </div>
                         <label class="relative block w-full sm:max-w-sm">
                             <span class="sr-only">Cari nama stasiun atau alamat</span>
@@ -518,25 +694,33 @@
                         </label>
                     </div>
 
-                    <label class="flex flex-col gap-2 text-sm text-slate-600 sm:max-w-xs">
-                        <span class="font-semibold">Jarak maksimum</span>
-                        <select x-model="distanceFilter" class="rounded-xl border-slate-200 bg-slate-50 p-3 text-sm focus:border-emerald-600 focus:bg-white focus:ring-emerald-600">
-                            <option value="semua">Semua jarak</option>
-                            <option value="5">Dalam 5 km</option>
-                            <option value="10">Dalam 10 km</option>
-                        </select>
-                    </label>
-
-                    <div class="flex flex-wrap gap-2" role="group" aria-label="Filter ketersediaan stasiun">
-                        <button type="button" @click="stationFilter = 'semua'" :aria-pressed="stationFilter === 'semua'"
-                            :class="stationFilter === 'semua' ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'"
-                            class="rounded-full border px-4 py-2 text-xs font-semibold transition">Semua stasiun</button>
-                        <button type="button" @click="stationFilter = 'tersedia'" :aria-pressed="stationFilter === 'tersedia'"
-                            :class="stationFilter === 'tersedia' ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'"
-                            class="rounded-full border px-4 py-2 text-xs font-semibold transition">Ada port tersedia</button>
-                        <button type="button" @click="stationFilter = 'penuh'" :aria-pressed="stationFilter === 'penuh'"
-                            :class="stationFilter === 'penuh' ? 'border-amber-700 bg-amber-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'"
-                            class="rounded-full border px-4 py-2 text-xs font-semibold transition">Sedang penuh</button>
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div class="flex flex-wrap gap-2" role="group" aria-label="Filter ketersediaan stasiun">
+                            <button type="button" @click="stationFilter = 'semua'" :aria-pressed="stationFilter === 'semua'"
+                                :class="stationFilter === 'semua' ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'"
+                                class="rounded-full border px-4 py-2 text-xs font-semibold transition">Semua stasiun</button>
+                            <button type="button" @click="stationFilter = 'tersedia'" :aria-pressed="stationFilter === 'tersedia'"
+                                :class="stationFilter === 'tersedia' ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'"
+                                class="rounded-full border px-4 py-2 text-xs font-semibold transition">Ada port cocok tersedia</button>
+                            <button type="button" @click="stationFilter = 'penuh'" :aria-pressed="stationFilter === 'penuh'"
+                                :class="stationFilter === 'penuh' ? 'border-amber-700 bg-amber-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'"
+                                class="rounded-full border px-4 py-2 text-xs font-semibold transition">Sedang penuh</button>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2 text-xs">
+                            <span x-show="locationStatus === 'granted'" x-cloak class="rounded-full bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-800">
+                                Diurutkan dari lokasi Anda
+                            </span>
+                            <span x-show="locationStatus === 'requesting'" x-cloak class="rounded-full bg-slate-100 px-3 py-1.5 font-medium text-slate-600">
+                                Mengambil lokasi...
+                            </span>
+                            <span x-show="locationStatus === 'denied' || locationStatus === 'unsupported'" x-cloak class="text-slate-500">
+                                Izin lokasi tidak aktif — daftar tampil tanpa jarak
+                            </span>
+                            <button x-show="locationStatus === 'denied'" x-cloak type="button" @click="requestUserLocation()"
+                                class="rounded-full border border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-700 transition hover:bg-slate-50">
+                                Aktifkan lokasi
+                            </button>
+                        </div>
                     </div>
 
                     @if ($vehicle)
@@ -563,23 +747,24 @@
                                     <span class="flex items-start justify-between gap-3">
                                         <span class="font-bold text-slate-800" x-text="station.name"></span>
                                         <span class="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold"
-                                            :class="!stationSupportsVehicle(station) ? 'bg-slate-200 text-slate-700' : (availablePortCount(station) > 0 ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800')"
-                                            x-text="!stationSupportsVehicle(station) ? 'Tidak cocok' : (availablePortCount(station) > 0 ? `${availablePortCount(station)} port cocok tersedia` : 'Port cocok sedang penuh')"></span>
+                                            :class="stationAvailabilityClass(station)"
+                                            x-text="stationAvailabilityLabel(station)"></span>
                                     </span>
                                     <span class="mt-2 block text-sm text-slate-500" x-text="station.address"></span>
                                     <span x-show="station.managed" class="mt-2 block text-xs font-semibold text-emerald-800" x-text="tariffLabel(station)"></span>
                                     <span x-show="station.location_status && station.location_status !== 'buka'" class="mt-2 block text-xs font-semibold text-amber-800" x-text="`Lokasi ${station.location_status}`"></span>
-                                    <span class="mt-3 flex flex-wrap gap-1.5">
+                                    <span class="mt-3 flex flex-wrap items-center gap-1.5">
                                         <template x-for="connector in connectorTypes(station)" :key="connector">
                                             <span class="rounded-full border px-2 py-1 text-[10px] font-semibold"
                                                 :class="compatibleConnectors.includes(connector) ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-50 text-slate-600'"
                                                 x-text="connector"></span>
                                         </template>
+                                        <span x-show="powerRangeLabel(station)" class="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-semibold text-slate-600" x-text="powerRangeLabel(station)"></span>
                                     </span>
                                 </span>
-                                <span class="mt-5 flex items-center justify-between text-xs">
-                                    <span class="text-slate-500" x-text="station.distance"></span>
-                                    <span class="font-semibold text-emerald-800 group-hover:text-emerald-950" x-text="stationCanStart(station) ? 'Pilih port →' : 'Tidak dapat dipilih'"></span>
+                                <span class="mt-5 flex items-center justify-between gap-2 text-xs">
+                                    <span class="font-medium text-slate-600" x-show="distanceLabel(station)" x-text="distanceLabel(station)"></span>
+                                    <span class="ml-auto font-semibold text-emerald-800 group-hover:text-emerald-950" x-text="stationCanStart(station) ? 'Pilih port →' : 'Tidak dapat dipilih'"></span>
                                 </span>
                             </button>
                         </template>
@@ -606,27 +791,28 @@
             </div>
 
             <div class="space-y-3">
-                <label class="block text-sm font-semibold text-slate-700">
-                    Target energi simulasi (kWh)
-                    <input type="number" x-model.number="targetEnergy" min="0.5" max="100" step="0.5"
-                        class="mt-2 w-full rounded-xl border-slate-200 bg-slate-50 p-3 text-sm">
+                <label class="block rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-semibold text-slate-700">
+                    Target energi (kWh)
+                    <input type="number" min="0.5" max="100" step="0.5" x-model.number="targetEnergyKwh"
+                        placeholder="Contoh: 20"
+                        class="mt-2 w-full rounded-lg border-slate-300 bg-white px-3 py-2 text-sm focus:border-emerald-600 focus:ring-emerald-600">
                 </label>
                 <template x-for="port in selectedPorts()" :key="port.id">
                     <div class="p-4 border rounded-2xl flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
-                        :class="port.status === 'tersedia' ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-slate-50'">
+                        :class="!portIsCompatible(port) ? 'border-slate-200 bg-slate-100 opacity-70' : (port.status === 'tersedia' ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-slate-50')">
                         <div>
                             <div class="flex flex-wrap items-center gap-2">
                                 <span class="font-bold text-xs text-slate-800" x-text="port.name"></span>
                                 <span class="text-[10px] px-2 py-0.5 rounded-full font-semibold"
-                                    :class="port.status === 'tersedia' ? 'bg-emerald-500 text-white' : (port.status === 'rusak' ? 'bg-red-100 text-red-800' : 'bg-slate-200 text-slate-700')"
-                                    x-text="port.status === 'tersedia' ? 'Tersedia' : (port.status === 'digunakan' ? 'Sedang digunakan' : (port.status === 'rusak' ? 'Rusak' : 'Maintenance'))"></span>
+                                    :class="!portIsCompatible(port) ? 'bg-slate-200 text-slate-600' : (port.status === 'tersedia' ? 'bg-emerald-500 text-white' : (port.status === 'rusak' ? 'bg-red-100 text-red-800' : 'bg-slate-200 text-slate-700'))"
+                                    x-text="!portIsCompatible(port) ? 'Tidak sesuai' : (port.status === 'tersedia' ? 'Tersedia' : (port.status === 'digunakan' ? 'Sedang digunakan' : (port.status === 'rusak' ? 'Rusak' : 'Maintenance')))"></span>
                             </div>
                             <p class="text-xs text-slate-500 mt-1" x-text="`Konektor ${port.connector} · ${port.power_kw} kW`"></p>
                         </div>
-                        <button type="button" @click="startCharging(port)" :disabled="port.status !== 'tersedia'"
-                            :class="port.status === 'tersedia' ? 'bg-emerald-500 hover:bg-emerald-600 text-slate-950 shadow-sm' : 'cursor-not-allowed bg-slate-200 text-slate-500'"
+                        <button type="button" @click="startCharging(port)" :disabled="!portIsCompatible(port) || port.status !== 'tersedia' || starting"
+                            :class="portIsCompatible(port) && port.status === 'tersedia' && !starting ? 'bg-emerald-500 hover:bg-emerald-600 text-slate-950 shadow-sm' : 'cursor-not-allowed bg-slate-200 text-slate-500'"
                             class="shrink-0 rounded-xl px-4 py-2.5 text-xs font-bold transition">
-                            <span x-text="port.status === 'tersedia' ? 'Mulai Charging' : 'Tidak tersedia'"></span>
+                            <span x-text="starting ? 'Memulai...' : (!portIsCompatible(port) ? 'Tidak sesuai' : (port.status === 'tersedia' ? 'Mulai Charging' : 'Tidak tersedia'))"></span>
                         </button>
                     </div>
                 </template>
@@ -661,7 +847,35 @@
                 marker.on('click', function() {
                     window.dispatchEvent(new CustomEvent('station-select', { detail: station.name }));
                 });
+
             });
+
+            var userMarker = null;
+            function updateUserLocation(coords) {
+                if (!Array.isArray(coords) || coords.length < 2) return;
+
+                if (userMarker) {
+                    userMarker.setLatLng(coords);
+                } else {
+                    userMarker = L.circleMarker(coords, {
+                        radius: 8,
+                        color: '#047857',
+                        fillColor: '#10b981',
+                        fillOpacity: 0.9,
+                        weight: 2
+                    }).addTo(map).bindPopup('Lokasi Anda');
+                }
+
+                map.setView(coords, 13);
+            }
+
+            window.addEventListener('user-location-updated', function(event) {
+                updateUserLocation(event.detail);
+            });
+
+            if (Array.isArray(window.evUserCoords)) {
+                updateUserLocation(window.evUserCoords);
+            }
         });
     </script>
 </body>

@@ -20,7 +20,7 @@ class OperationalReportService
             ->join('locations as l', 'l.id_locations', '=', 'c.id_locations')
             ->leftJoinSub($paymentsBySession, 'paid', fn ($join) => $join->on('paid.id_session', '=', 's.id_session'))
             ->whereBetween('s.waktu_mulai', [$from, $until])
-            ->when(array_key_exists('scope_location_ids', $filters), fn ($query) => $query->whereIn('l.id_locations', $filters['scope_location_ids']))
+            ->when(array_key_exists('assigned_location_ids', $filters), fn ($query) => $query->whereIn('l.id_locations', $filters['assigned_location_ids']))
             ->when($filters['location_id'] ?? null, fn ($query, $id) => $query->where('l.id_locations', $id))
             ->when($filters['charger_id'] ?? null, fn ($query, $id) => $query->where('c.id_charger', $id))
             ->select([
@@ -54,6 +54,7 @@ class OperationalReportService
     {
         return DB::table('chargers as c')
             ->join('locations as l', 'l.id_locations', '=', 'c.id_locations')
+            ->when(array_key_exists('assigned_location_ids', $filters), fn ($query) => $query->whereIn('l.id_locations', $filters['assigned_location_ids']))
             ->whereIn('c.status', ['rusak', 'maintenance'])
             ->when(array_key_exists('scope_location_ids', $filters), fn ($query) => $query->whereIn('l.id_locations', $filters['scope_location_ids']))
             ->when($filters['location_id'] ?? null, fn ($query, $id) => $query->where('l.id_locations', $id))
@@ -75,6 +76,7 @@ class OperationalReportService
             ->join('charging_sessions as s', 's.id_session', '=', 'p.id_session')
             ->join('chargers as c', 'c.id_charger', '=', 's.id_charger')
             ->join('locations as l', 'l.id_locations', '=', 'c.id_locations')
+            ->when(array_key_exists('assigned_location_ids', $filters), fn ($query) => $query->whereIn('l.id_locations', $filters['assigned_location_ids']))
             ->whereIn('p.status', ['gagal', 'kadaluarsa'])
             ->whereBetween('s.waktu_mulai', [$from, $until])
             ->when(array_key_exists('scope_location_ids', $filters), fn ($query) => $query->whereIn('l.id_locations', $filters['scope_location_ids']))

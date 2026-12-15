@@ -7,9 +7,10 @@ use Illuminate\Notifications\Notification;
 class ChargingStatusNotification extends Notification
 {
     public function __construct(
-        private readonly string $title,
-        private readonly string $message,
-        private readonly string $url,
+        public readonly string $event,
+        public readonly string $title,
+        public readonly string $message,
+        public readonly string $url,
     ) {}
 
     public function via(object $notifiable): array
@@ -20,6 +21,7 @@ class ChargingStatusNotification extends Notification
     public function toArray(object $notifiable): array
     {
         return [
+            'event' => $this->event,
             'title' => $this->title,
             'message' => $this->message,
             'url' => $this->url,

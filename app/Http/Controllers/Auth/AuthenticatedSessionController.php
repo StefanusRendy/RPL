@@ -25,16 +25,15 @@ class AuthenticatedSessionController extends Controller
     public function store(LoginRequest $request): RedirectResponse
     {
         $request->authenticate();
-
         $request->session()->regenerate();
 
-        $dashboardRoute = match ($request->user()->peran) {
-            'admin' => 'admin.dashboard',
-            'operator' => 'operator.dashboard',
-            default => 'pengemudi.dashboard',
-        };
+        $user = $request->user();
 
-        return redirect()->to(route($dashboardRoute, absolute: false));
+        return match ($user->peran) {
+            'admin' => redirect()->route('admin.dashboard'),
+            'operator' => redirect()->route('operator.dashboard'),
+            default => redirect()->route('pengemudi.dashboard'),
+        };
     }
 
     /**

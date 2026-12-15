@@ -59,15 +59,20 @@
                 </div>
                 <form method="POST" action="{{ route('logout') }}">
                     @csrf
-                    <button type="submit" class="rounded-lg p-2 text-slate-300 transition hover:bg-red-500/10 hover:text-red-300" aria-label="Keluar">⇥</button>
+                    <button type="submit" class="rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-300 transition hover:bg-red-500/20 hover:text-red-300" title="Keluar dari akun" aria-label="Keluar dari akun">Keluar</button>
                 </form>
             </div>
         </aside>
 
         <div class="min-w-0 flex-1">
             <header class="border-b border-slate-200 bg-white px-4 py-5 sm:px-6 lg:px-8">
-                <p class="text-xs font-semibold uppercase tracking-wider text-emerald-700">Administrator</p>
-                <h1 class="mt-1 text-xl font-bold text-slate-900 sm:text-2xl">@yield('page-title')</h1>
+                <div class="flex items-start justify-between gap-4">
+                    <div>
+                        <p class="text-xs font-semibold uppercase tracking-wider text-emerald-700">Administrator</p>
+                        <h1 class="mt-1 text-xl font-bold text-slate-900 sm:text-2xl">@yield('page-title')</h1>
+                    </div>
+                    @include('partials.notification-button')
+                </div>
                 @hasSection('page-description')
                     <p class="mt-1 text-sm text-slate-500">@yield('page-description')</p>
                 @endif

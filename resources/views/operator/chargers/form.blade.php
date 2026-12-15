@@ -19,7 +19,7 @@
             <div class="grid gap-5 sm:grid-cols-2">
                 <div>
                     <label for="kode_perangkat" class="mb-2 block text-sm font-semibold text-slate-700">Kode perangkat</label>
-                    <input id="kode_perangkat" name="kode_perangkat" required maxlength="255" value="{{ old('kode_perangkat', $charger->kode_perangkat) }}" class="w-full rounded-xl border-slate-200 bg-slate-50 p-3 text-sm">
+                    <input id="kode_perangkat" name="kode_perangkat" required maxlength="255" value="{{ old('kode_perangkat', $charger->kode_perangkat) }}" placeholder="Contoh: SAGAN-CCS2-01" class="w-full rounded-xl border-slate-200 bg-slate-50 p-3 text-sm">
                     @error('kode_perangkat')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                 </div>
                 <div>
@@ -47,7 +47,7 @@
                 </div>
                 <div>
                     <label for="daya_kw" class="mb-2 block text-sm font-semibold text-slate-700">Daya maksimal (kW)</label>
-                    <input id="daya_kw" name="daya_kw" type="number" min="0.1" max="999999.99" step="0.01" required value="{{ old('daya_kw', $charger->daya_kw) }}" class="w-full rounded-xl border-slate-200 bg-slate-50 p-3 text-sm">
+                    <input id="daya_kw" name="daya_kw" type="number" min="0.1" max="999999.99" step="0.01" required value="{{ old('daya_kw', $charger->daya_kw) }}" placeholder="Contoh: 50" class="w-full rounded-xl border-slate-200 bg-slate-50 p-3 text-sm">
                     @error('daya_kw')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                 </div>
                 <div>

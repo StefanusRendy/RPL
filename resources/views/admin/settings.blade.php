@@ -12,25 +12,25 @@
 
             <label class="block text-sm font-semibold text-slate-700">
                 Nama layanan
-                <input type="text" name="site_name" value="{{ old('site_name', $settings['site_name']) }}" required maxlength="100" class="mt-1 min-h-11 w-full rounded-xl border-slate-300 font-normal">
+                <input type="text" name="site_name" value="{{ old('site_name', $settings['site_name']) }}" required maxlength="100" placeholder="Contoh: EVChargeHub" class="mt-1 min-h-11 w-full rounded-xl border-slate-300 font-normal">
                 @error('site_name') <span class="mt-1 block text-sm font-normal text-red-700">{{ $message }}</span> @enderror
             </label>
 
             <label class="block text-sm font-semibold text-slate-700">
                 Email dukungan
-                <input type="email" name="support_email" value="{{ old('support_email', $settings['support_email']) }}" maxlength="255" class="mt-1 min-h-11 w-full rounded-xl border-slate-300 font-normal">
+                <input type="email" name="support_email" value="{{ old('support_email', $settings['support_email']) }}" maxlength="255" placeholder="Contoh: dukungan@example.com" class="mt-1 min-h-11 w-full rounded-xl border-slate-300 font-normal">
                 @error('support_email') <span class="mt-1 block text-sm font-normal text-red-700">{{ $message }}</span> @enderror
             </label>
 
             <label class="block text-sm font-semibold text-slate-700">
                 Nomor telepon dukungan
-                <input type="text" name="support_phone" value="{{ old('support_phone', $settings['support_phone']) }}" maxlength="30" class="mt-1 min-h-11 w-full rounded-xl border-slate-300 font-normal">
+                <input type="text" name="support_phone" value="{{ old('support_phone', $settings['support_phone']) }}" maxlength="30" placeholder="Contoh: 081234567890" class="mt-1 min-h-11 w-full rounded-xl border-slate-300 font-normal">
                 @error('support_phone') <span class="mt-1 block text-sm font-normal text-red-700">{{ $message }}</span> @enderror
             </label>
 
             <label class="block text-sm font-semibold text-slate-700">
                 Jam operasional
-                <input type="text" name="operating_hours" value="{{ old('operating_hours', $settings['operating_hours']) }}" required maxlength="100" class="mt-1 min-h-11 w-full rounded-xl border-slate-300 font-normal">
+                <input type="text" name="operating_hours" value="{{ old('operating_hours', $settings['operating_hours']) }}" required maxlength="100" placeholder="Contoh: 06.00-22.00" class="mt-1 min-h-11 w-full rounded-xl border-slate-300 font-normal">
                 @error('operating_hours') <span class="mt-1 block text-sm font-normal text-red-700">{{ $message }}</span> @enderror
             </label>
 
