@@ -34,7 +34,6 @@ class OperatorAccountController extends Controller
                 });
             })
             ->when($validated['status'] ?? null, fn ($query, string $status) => $query->where('status_akun', $status))
-            ->with('locations')
             ->latest()
             ->paginate(10)
             ->withQueryString();
@@ -54,8 +53,6 @@ class OperatorAccountController extends Controller
     public function store(Request $request, AuditLogger $auditLogger): RedirectResponse
     {
         $validated = $this->validatedOperator($request);
-        $locationIds = $validated['location_ids'] ?? [];
-        unset($validated['location_ids']);
         $validated['password'] = Hash::make($validated['password']);
         $validated['peran'] = 'operator';
 

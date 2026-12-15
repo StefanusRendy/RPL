@@ -9,9 +9,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Tariff extends Model
 {
     protected $table = 'tariffs';
-
     protected $primaryKey = 'id_tariff';
-
+    
     protected $fillable = [
         'id_locations',
         'harga_per_kwh',

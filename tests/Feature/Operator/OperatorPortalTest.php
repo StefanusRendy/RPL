@@ -1,11 +1,9 @@
 <?php
 
 use App\Models\AuditLog;
-use App\Models\Charger;
 use App\Models\ChargingSession;
 use App\Models\Location;
 use App\Models\Payment;
-use App\Models\Tariff;
 use App\Models\User;
 use App\Models\Vehicle;
 use Illuminate\Support\Facades\DB;
@@ -230,66 +228,6 @@ test('operator cannot mark a charger available while a charging session is activ
     expect(DB::table('chargers')->where('id_charger', $fixture['chargerId'])->value('status'))->toBe('digunakan');
 });
 
-test('charger fault updates notify assigned operators and drivers with active sessions', function () {
-    foreach (['rusak', 'maintenance'] as $faultStatus) {
-        $operator = User::factory()->create([
-            'peran' => 'operator',
-            'email' => 'fault-'.$faultStatus.'@operator.com',
-        ]);
-        $inactiveOperator = User::factory()->create([
-            'peran' => 'operator',
-            'status_akun' => 'nonaktif',
-            'email' => 'inactive-fault-'.$faultStatus.'@operator.com',
-        ]);
-        $unassignedOperator = User::factory()->create([
-            'peran' => 'operator',
-            'email' => 'unassigned-fault-'.$faultStatus.'@operator.com',
-        ]);
-        $driver = User::factory()->create();
-        $unrelatedDriver = User::factory()->create();
-        $fixture = createOperatorReportFixture(
-            $driver,
-            'FAULT-'.strtoupper($faultStatus),
-            'berlangsung',
-            'digunakan',
-        );
-        Location::query()->findOrFail($fixture['locationId'])
-            ->operators()
-            ->attach([$operator->id_user, $inactiveOperator->id_user]);
-
-        $this->actingAs($operator)
-            ->put(route('operator.chargers.update', $fixture['chargerId']), [
-                'id_locations' => $fixture['locationId'],
-                'kode_perangkat' => 'OP-FAULT-'.strtoupper($faultStatus),
-                'tipe_konektor' => 'CCS2',
-                'daya_kw' => '50.00',
-                'status' => $faultStatus,
-            ])
-            ->assertRedirect(route('operator.chargers.index'));
-
-        $operatorNotification = $operator->notifications()->firstOrFail();
-        $driverNotification = $driver->notifications()->firstOrFail();
-
-        expect($operatorNotification->data['title'])->toBe('Charger bermasalah')
-            ->and($operatorNotification->data['message'])->toContain('OP-FAULT-'.strtoupper($faultStatus))
-            ->and($driverNotification->data['message'])->toContain('Hubungi operator terkait.')
-            ->and($inactiveOperator->notifications()->exists())->toBeFalse()
-            ->and($unassignedOperator->notifications()->exists())->toBeFalse()
-            ->and($unrelatedDriver->notifications()->exists())->toBeFalse();
-
-        $this->put(route('operator.chargers.update', $fixture['chargerId']), [
-            'id_locations' => $fixture['locationId'],
-            'kode_perangkat' => 'OP-FAULT-'.strtoupper($faultStatus),
-            'tipe_konektor' => 'CCS2',
-            'daya_kw' => '50.00',
-            'status' => $faultStatus === 'rusak' ? 'maintenance' : 'rusak',
-        ])->assertRedirect(route('operator.chargers.index'));
-
-        expect($operator->notifications()->count())->toBe(1)
-            ->and($driver->notifications()->count())->toBe(1);
-    }
-});
-
 test('completed sessions are automatically recorded with operator actor and transaction values', function () {
     $operator = operatorPortalUser();
     $driver = User::factory()->create();
@@ -377,10 +315,7 @@ test('operator-managed locations and tariffs feed driver checkout and operator r
         ->assertSee('Rp 37.000')
         ->assertSee('Rp 18.000');
 
-    $this->post(route('pengemudi.payment.complete'), [
-        'method' => 'qris',
-        'outcome' => 'success',
-    ])
+    $this->post(route('pengemudi.payment.complete'), ['method' => 'qris'])
         ->assertRedirect(route('pengemudi.riwayat'));
 
     $session = ChargingSession::query()->where('id_user', $driver->id_user)->firstOrFail();

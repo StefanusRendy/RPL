@@ -28,7 +28,6 @@
           modalPortOpen: false, 
           selectedStation: window.evActiveSession ? window.evActiveSession.station : '',
           selectedPort: null,
-          sessionId: null,
           stationNotice: '',
           sessionNotice: '',
           vehicleConnector: $el.dataset.vehicleConnector,
@@ -60,17 +59,8 @@
                   const matchesFilter = this.stationFilter === 'semua'
                       || (this.stationFilter === 'tersedia' && availablePorts > 0)
                       || (this.stationFilter === 'penuh' && availablePorts === 0);
-                  const maxDistance = this.distanceFilter === 'semua' ? null : Number(this.distanceFilter);
-                  const matchesDistance = maxDistance === null
-                      || (station.distance_km !== null && station.distance_km !== undefined && station.distance_km <= maxDistance);
 
-                  return matchesQuery && matchesFilter && matchesDistance;
-              }).sort((first, second) => {
-                  if (this.userCoordinates) {
-                      return (first.distance_km ?? Number.POSITIVE_INFINITY) - (second.distance_km ?? Number.POSITIVE_INFINITY);
-                  }
-
-                  return first.name.localeCompare(second.name);
+                  return matchesQuery && matchesFilter;
               });
 
               if (!this.userCoords) {
@@ -149,50 +139,6 @@
               return powers.length === 1
                   ? `${powers[0]} kW`
                   : `${powers[0]}–${powers[powers.length - 1]} kW`;
-          },
-          requestLocation() {
-              if (!navigator.geolocation) {
-                  this.locationNotice = 'Browser ini tidak mendukung penentuan lokasi.';
-                  return;
-              }
-
-              navigator.geolocation.getCurrentPosition((position) => {
-                  this.userCoordinates = [position.coords.latitude, position.coords.longitude];
-                  this.stations.forEach((station) => {
-                      station.distance_km = station.coords
-                          ? this.distanceBetween(this.userCoordinates, station.coords)
-                          : null;
-                      station.distance = station.distance_km === null
-                          ? 'Koordinat belum tersedia'
-                          : `${station.distance_km.toFixed(1)} km`;
-                  });
-                  this.locationNotice = 'Jarak dihitung dari lokasi perangkat Anda dan daftar diurutkan dari yang terdekat.';
-                  if (window.evMap) {
-                      window.evMap.setView(this.userCoordinates, 14);
-                      if (window.evUserMarker) {
-                          window.evMap.removeLayer(window.evUserMarker);
-                      }
-                      window.evUserMarker = L.circleMarker(this.userCoordinates, {
-                          radius: 8,
-                          color: '#047857',
-                          fillColor: '#34d399',
-                          fillOpacity: 0.9
-                      }).addTo(window.evMap).bindPopup('Lokasi Anda');
-                  }
-              }, () => {
-                  this.locationNotice = 'Lokasi tidak dapat diakses. Izinkan akses lokasi browser untuk melihat jarak; pencarian nama dan alamat tetap tersedia.';
-              }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
-          },
-          distanceBetween(first, second) {
-              const radians = (degrees) => degrees * Math.PI / 180;
-              const latitudeDelta = radians(second[0] - first[0]);
-              const longitudeDelta = radians(second[1] - first[1]);
-              const firstLatitude = radians(first[0]);
-              const secondLatitude = radians(second[0]);
-              const haversine = Math.sin(latitudeDelta / 2) ** 2
-                  + Math.cos(firstLatitude) * Math.cos(secondLatitude) * Math.sin(longitudeDelta / 2) ** 2;
-
-              return 6371 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
           },
           stationSupportsVehicle(station) {
               return !this.compatibleConnectors.length || station.ports.some((port) => this.compatibleConnectors.includes(port.connector));
@@ -517,11 +463,6 @@
             </header>
 
             <main class="mx-auto w-full max-w-screen-2xl space-y-6 p-4 sm:p-6 lg:p-8">
-                @if (! collect($stations)->contains(fn (array $station): bool => $station['managed'] ?? false))
-                    <div class="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="note">
-                        Katalog stasiun contoh sedang digunakan. Sesi yang tercatat permanen tersedia setelah operator mendaftarkan lokasi, charger, dan tarif melalui portalnya.
-                    </div>
-                @endif
                 @if (session('status'))
                     <div class="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900" role="status">
                         {{ session('status') }}
@@ -529,31 +470,6 @@
                 @endif
                 @if ($errors->any())
                     <div class="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-900" role="alert">{{ $errors->first() }}</div>
-                @endif
-                @if ($notifications->isNotEmpty())
-                    <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-label="Notifikasi pengemudi">
-                        <div class="flex items-center justify-between gap-3">
-                            <h3 class="font-bold text-slate-900">Notifikasi</h3>
-                            <span class="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">{{ $unreadNotificationCount }} belum dibaca</span>
-                        </div>
-                        <div class="mt-4 grid gap-3">
-                            @foreach ($notifications as $notification)
-                                <div class="flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between {{ $notification->read_at ? 'border-slate-100 bg-slate-50' : 'border-emerald-200 bg-emerald-50/50' }}">
-                                    <div>
-                                        <p class="font-semibold text-slate-900">{{ $notification->data['title'] }}</p>
-                                        <p class="mt-1 text-sm text-slate-600">{{ $notification->data['message'] }}</p>
-                                    </div>
-                                    @if (! $notification->read_at)
-                                        <form method="POST" action="{{ route('pengemudi.notifications.read', $notification->id) }}">
-                                            @csrf
-                                            @method('PATCH')
-                                            <button type="submit" class="rounded-lg border border-emerald-300 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-50">Tandai dibaca</button>
-                                        </form>
-                                    @endif
-                                </div>
-                            @endforeach
-                        </div>
-                    </section>
                 @endif
                 
                 <!-- GRID STATUS & KENDARAAN -->
@@ -578,12 +494,12 @@
                             <div class="flex justify-between items-start">
                                 <div>
                                     <span class="inline-flex items-center gap-1.5 text-xs text-emerald-400 font-semibold tracking-wider uppercase bg-emerald-500/15 px-3 py-1 rounded-full border border-emerald-500/30">
-                                        <span class="w-2 h-2 bg-emerald-400 rounded-full animate-ping"></span> Simulasi Charging Aktif
+                                        <span class="w-2 h-2 bg-emerald-400 rounded-full animate-ping"></span> Sesi Charging Aktif
                                     </span>
                                     <h3 class="text-xl font-bold text-white mt-2" x-text="selectedStation"></h3>
                                     <p class="mt-1 text-sm text-emerald-200" x-text="selectedPort ? selectedPort.name : ''"></p>
                                 </div>
-                                <span class="bg-emerald-500/20 text-emerald-300 text-xs px-3 py-1 rounded-full border border-emerald-500/30 font-semibold">Tersimpan</span>
+                                <span class="bg-emerald-500/20 text-emerald-300 text-xs px-3 py-1 rounded-full border border-emerald-500/30 font-semibold">Berjalan</span>
                             </div>
 
                             <div class="space-y-2 bg-slate-950/40 p-4 rounded-2xl border border-slate-800">
@@ -671,11 +587,10 @@
                         <div>
                             <h3 class="font-bold text-slate-800 text-lg">Peta stasiun pengisian</h3>
                         </div>
-                        <button type="button" @click="requestLocation()" class="inline-flex min-h-10 items-center justify-center rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800">Gunakan lokasi saya</button>
+                        <span class="text-xs bg-slate-100 text-slate-600 px-3 py-1 rounded-xl font-medium">Yogyakarta</span>
                     </div>
 
                     <div id="map" class="w-full h-80 rounded-2xl overflow-hidden border border-slate-200 z-10 shadow-inner"></div>
-                    <p class="text-sm text-slate-500" role="status" x-text="locationNotice"></p>
                     <div x-show="stationNotice" x-cloak class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status" x-text="stationNotice"></div>
                 </div>
 
@@ -825,7 +740,6 @@
     <script>
         document.addEventListener("DOMContentLoaded", function () {
             var map = L.map('map').setView([-7.7956, 110.3695], 13);
-            window.evMap = map;
 
             L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
                 maxZoom: 19,

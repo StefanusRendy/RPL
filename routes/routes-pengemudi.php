@@ -3,7 +3,6 @@
 use App\Http\Controllers\Pengemudi\ChargingSessionController;
 use App\Http\Controllers\Pengemudi\DashboardController;
 use App\Http\Controllers\Pengemudi\DemoPaymentController;
-use App\Http\Controllers\Pengemudi\NotificationController;
 use App\Http\Controllers\Pengemudi\SupportChatController;
 use App\Http\Controllers\Pengemudi\VehicleController;
 use App\Http\Controllers\ProfileController;
@@ -21,8 +20,6 @@ Route::middleware(['auth', 'role:pengemudi'])->group(function () {
 
     Route::post('/charging/finish', [DemoPaymentController::class, 'finishCharging'])
         ->name('pengemudi.charging.finish');
-    Route::patch('/notifications/{notification}/read', [NotificationController::class, 'markRead'])
-        ->name('pengemudi.notifications.read');
 
     Route::get('/payment', [DemoPaymentController::class, 'checkout'])
         ->name('pengemudi.payment');

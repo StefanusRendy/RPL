@@ -8,11 +8,8 @@ use Illuminate\Support\Facades\Auth;
 class SystemSetting extends Model
 {
     protected $table = 'system_settings';
-
     protected $primaryKey = 'key';
-
     public $incrementing = false;
-
     protected $keyType = 'string';
 
     protected $fillable = [

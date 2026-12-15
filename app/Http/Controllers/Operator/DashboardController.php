@@ -85,8 +85,6 @@ class DashboardController extends Controller
                     'c.kode_perangkat',
                     'l.nama_lokasi',
                 ]),
-            'notifications' => $notifications,
-            'unreadNotificationCount' => $unreadNotificationCount,
         ]);
     }
 }

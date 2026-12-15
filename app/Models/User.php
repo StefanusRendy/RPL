@@ -29,23 +29,8 @@ class User extends Authenticatable
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable;
 
+    // Menyesuaikan primary key agar membaca id_user, bukan id bawaan
     protected $primaryKey = 'id_user';
-
-    public function vehicles(): HasMany
-    {
-        return $this->hasMany(Vehicle::class, 'id_user', 'id_user');
-    }
-
-    public function chargingSessions(): HasMany
-    {
-        return $this->hasMany(ChargingSession::class, 'id_user', 'id_user');
-    }
-
-    public function locations(): BelongsToMany
-    {
-        return $this->belongsToMany(Location::class, 'operator_location', 'id_user', 'id_locations')
-            ->withTimestamps();
-    }
 
     /**
      * Get the attributes that should be cast.

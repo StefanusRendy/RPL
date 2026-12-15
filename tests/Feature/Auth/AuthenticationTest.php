@@ -136,10 +136,9 @@ test('stakeholder email domains must match the account role', function () {
 });
 
 test('users can logout', function () {
-    foreach (['admin', 'operator', 'pengemudi'] as $role) {
-        $user = User::factory()->create(['peran' => $role]);
+    $user = User::factory()->create();
 
-        $response = $this->actingAs($user)->post('/logout');
+    $response = $this->actingAs($user)->post('/logout');
 
     $this->assertGuest();
     $response->assertRedirect(route('login', absolute: false));

@@ -56,7 +56,6 @@ class OperationalReportService
             ->join('locations as l', 'l.id_locations', '=', 'c.id_locations')
             ->when(array_key_exists('assigned_location_ids', $filters), fn ($query) => $query->whereIn('l.id_locations', $filters['assigned_location_ids']))
             ->whereIn('c.status', ['rusak', 'maintenance'])
-            ->when(array_key_exists('scope_location_ids', $filters), fn ($query) => $query->whereIn('l.id_locations', $filters['scope_location_ids']))
             ->when($filters['location_id'] ?? null, fn ($query, $id) => $query->where('l.id_locations', $id))
             ->when($filters['charger_id'] ?? null, fn ($query, $id) => $query->where('c.id_charger', $id))
             ->orderByRaw("CASE WHEN c.status = 'rusak' THEN 0 ELSE 1 END")
@@ -79,7 +78,6 @@ class OperationalReportService
             ->when(array_key_exists('assigned_location_ids', $filters), fn ($query) => $query->whereIn('l.id_locations', $filters['assigned_location_ids']))
             ->whereIn('p.status', ['gagal', 'kadaluarsa'])
             ->whereBetween('s.waktu_mulai', [$from, $until])
-            ->when(array_key_exists('scope_location_ids', $filters), fn ($query) => $query->whereIn('l.id_locations', $filters['scope_location_ids']))
             ->when($filters['location_id'] ?? null, fn ($query, $id) => $query->where('l.id_locations', $id))
             ->when($filters['charger_id'] ?? null, fn ($query, $id) => $query->where('c.id_charger', $id))
             ->count();

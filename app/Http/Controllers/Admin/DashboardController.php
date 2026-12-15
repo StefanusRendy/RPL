@@ -3,8 +3,8 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Models\Charger;
 use App\Models\ChargingSession;
+use App\Models\Charger;
 use App\Models\Location;
 use App\Models\Payment;
 use App\Models\User;

@@ -4,7 +4,6 @@ namespace App\Observers;
 
 use App\Models\Charger;
 use App\Models\ChargingSession;
-use App\Models\Location;
 use App\Models\Payment;
 use App\Models\PaymentHistory;
 use App\Models\Tariff;

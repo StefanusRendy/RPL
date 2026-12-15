@@ -8,7 +8,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class AuditLog extends Model
 {
     protected $table = 'audit_logs';
-
     protected $primaryKey = 'id_audit';
 
     protected $fillable = [

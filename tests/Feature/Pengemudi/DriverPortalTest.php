@@ -16,9 +16,6 @@ test('driver can record a payment selection in payment history', function () {
 
     $this->get(route('pengemudi.dashboard'))
         ->assertOk()
-        ->assertSee('Beranda')
-        ->assertDontSee('FR-')
-        ->assertDontSee('NFR-')
         ->assertSee('Belum ada kendaraan');
     $this->get(route('pengemudi.riwayat'))->assertOk();
     $this->get(route('pengemudi.profile.edit'))->assertOk();
@@ -47,7 +44,6 @@ test('driver can record a payment selection in payment history', function () {
     $this->post(route('pengemudi.payment.complete'), [
         'method' => 'va',
         'provider' => 'BRI',
-        'outcome' => 'success',
     ])->assertRedirect(route('pengemudi.riwayat'))
         ->assertSessionHas('payment_recorded');
 
@@ -86,8 +82,8 @@ test('driver can record QRIS and e-wallet selections in history', function () {
     $this->actingAs($user);
 
     foreach ([
-        ['method' => 'qris', 'outcome' => 'success'],
-        ['method' => 'ewallet', 'provider' => 'DANA', 'outcome' => 'success'],
+        ['method' => 'qris'],
+        ['method' => 'ewallet', 'provider' => 'DANA'],
     ] as $payment) {
         $this->post(route('pengemudi.charging.finish'), [
             'station' => 'SPKLU PLN UGM Bulaksumur',
@@ -194,28 +190,7 @@ test('dashboard includes the expanded connector-aware station list', function ()
         ->get(route('pengemudi.dashboard'))
         ->assertOk()
         ->assertSee('SPKLU Area Godean')
-        ->assertSee('CHAdeMO')
-        ->assertSee('Gunakan lokasi saya')
-        ->assertSee('Jarak maksimum');
-});
-
-test('driver dashboard exposes station coordinates for distance calculation', function () {
-    $driver = User::factory()->create();
-    Location::create([
-        'nama_lokasi' => 'Stasiun Berkoordinat',
-        'alamat' => 'Yogyakarta',
-        'latitude' => -7.7956,
-        'longitude' => 110.3695,
-        'jam_operasional' => '24 Jam',
-        'status' => 'buka',
-    ]);
-
-    $this->actingAs($driver)
-        ->get(route('pengemudi.dashboard'))
-        ->assertOk()
-        ->assertSee('Stasiun Berkoordinat')
-        ->assertSee('-7.7956,110.3695', false)
-        ->assertSee('Aktifkan lokasi');
+        ->assertSee('CHAdeMO');
 });
 
 test('driver portal pages render consistent sidebar navigation and geolocation distance support', function () {

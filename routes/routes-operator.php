@@ -6,13 +6,10 @@ use App\Http\Controllers\Operator\LocationController;
 use App\Http\Controllers\Operator\ReportController;
 use App\Http\Controllers\Operator\SupportInboxController;
 use App\Http\Controllers\Operator\TariffController;
-use App\Http\Controllers\Pengemudi\NotificationController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['auth', 'role:operator'])->group(function () {
     Route::get('/dashboard', DashboardController::class)->name('operator.dashboard');
-    Route::patch('/notifications/{notification}/read', [NotificationController::class, 'markRead'])
-        ->name('operator.notifications.read');
 
     Route::get('/lokasi', [LocationController::class, 'index'])->name('operator.locations.index');
     Route::get('/lokasi/tambah', [LocationController::class, 'create'])->name('operator.locations.create');

@@ -4,6 +4,7 @@ use App\Http\Controllers\NotificationController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
+// Halaman utama / Landing page sebelum login
 Route::get('/', function () {
     return view('welcome');
 });

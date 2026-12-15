@@ -23,13 +23,7 @@ class DashboardController extends Controller
         $locations = Location::query()->with('chargers')->orderBy('nama_lokasi')->get();
 
         if ($locations->isEmpty()) {
-            $stations = collect(config('spklu.stations'))
-                ->map(fn (array $station): array => [
-                    ...$station,
-                    'distance' => 'Aktifkan lokasi',
-                    'managed' => false,
-                ])
-                ->all();
+            $stations = config('spklu.stations');
         } else {
             $latestTariffDates = DB::table('tariffs')
                 ->select('id_locations')

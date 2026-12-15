@@ -121,9 +121,6 @@ class DemoPaymentController extends Controller
                 Rule::in($providerOptions),
             ],
         ])['provider'] ?? 'QRIS';
-        $outcome = $request->validate([
-            'outcome' => ['required', Rule::in(['success', 'failure'])],
-        ])['outcome'];
 
         $paymentResult = $this->recordPayment($checkout, $method, $provider, $request);
         $outcome = $paymentResult['outcome'];
@@ -160,15 +157,10 @@ class DemoPaymentController extends Controller
         }
 
         $request->session()->forget('pengemudi.checkout');
-        $request->user()->notify(new ChargingStatusNotification(
-            'Hasil pembayaran simulasi',
-            'Status pembayaran '.$checkout['invoice'].' diperbarui menjadi '.$paymentStatus.'.',
-            route('pengemudi.riwayat'),
-        ));
 
         return redirect()
             ->route('pengemudi.riwayat')
-            ->with('payment_recorded', 'Hasil simulasi pembayaran berhasil dicatat.');
+            ->with('payment_recorded', 'Transaksi berhasil dicatat.');
     }
 
     private function recordPayment(array $checkout, string $method, string $provider, Request $request): array
@@ -262,43 +254,10 @@ class DemoPaymentController extends Controller
         foreach ($sessionPayments as &$payment) {
             $payment['invoice'] = preg_replace('/^DEMO-/', 'EVCH-', $payment['invoice']);
 
-            if ($payment['status'] === 'berhasil (simulasi)') {
+            if (str_contains($payment['status'], 'simulasi')) {
                 $payment['status'] = 'Tercatat';
             }
         }
-        unset($payment);
-
-        $persistentPayments = Payment::query()
-            ->whereHas('session', fn ($query) => $query->where('id_user', $request->user()->id_user))
-            ->with(['session.charger.location'])
-            ->latest('created_at')
-            ->get()
-            ->map(function (Payment $payment): array {
-                [$method, $provider] = array_pad(explode(':', $payment->metode, 2), 2, '');
-
-                return [
-                    'invoice' => 'EVCH-'.str_pad((string) $payment->id_session, 8, '0', STR_PAD_LEFT),
-                    'station' => $payment->session->charger->location->nama_lokasi,
-                    'charger' => $payment->session->charger->kode_perangkat,
-                    'paid_at' => ($payment->waktu_pembayaran ?? $payment->created_at)->toIso8601String(),
-                    'energy_kwh' => $payment->session->energi_kwh,
-                    'amount' => $payment->jumlah,
-                    'method' => $method,
-                    'provider' => $provider,
-                    'status' => match ($payment->status) {
-                        'berhasil' => 'Berhasil (simulasi)',
-                        'gagal' => 'Gagal (simulasi)',
-                        'kadaluarsa' => 'Kedaluwarsa',
-                        default => 'Menunggu pembayaran',
-                    },
-                ];
-            })
-            ->all();
-
-        $payments = collect([...$persistentPayments, ...$payments])
-            ->sortByDesc('paid_at')
-            ->values()
-            ->all();
 
         $managedPayments = DB::table('payments as p')
             ->join('charging_sessions as s', 's.id_session', '=', 'p.id_session')

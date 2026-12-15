@@ -139,15 +139,13 @@ class ReportController extends Controller
         }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
-    private function validatedFilters(Request $request, array $locationIds): array
+    private function validatedFilters(Request $request): array
     {
         return $request->validate([
             'from' => ['nullable', 'date'],
             'until' => ['nullable', 'date', 'after_or_equal:from'],
-            'location_id' => ['nullable', 'integer', Rule::exists('operator_location', 'id_locations')
-                ->where('id_user', $request->user()->id_user)],
-            'charger_id' => ['nullable', 'integer', Rule::exists('chargers', 'id_charger')
-                ->where(fn ($query) => $query->whereIn('id_locations', $locationIds))],
+            'location_id' => ['nullable', 'integer', Rule::exists('locations', 'id_locations')],
+            'charger_id' => ['nullable', 'integer', Rule::exists('chargers', 'id_charger')],
             'payment_status' => ['nullable', Rule::in(['pending', 'berhasil', 'gagal', 'kadaluarsa'])],
             'search' => ['nullable', 'string', 'max:100'],
         ]);

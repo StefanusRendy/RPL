@@ -36,14 +36,13 @@
 
     <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div class="overflow-x-auto">
-            <table class="w-full min-w-[1100px] text-left text-sm">
+            <table class="w-full min-w-[900px] text-left text-sm">
                 <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                     <tr>
                         <th class="px-5 py-3 font-semibold">Nama operator</th>
                         <th class="px-5 py-3 font-semibold">Email</th>
                         <th class="px-5 py-3 font-semibold">Nomor telepon</th>
                         <th class="px-5 py-3 font-semibold">Hak akses</th>
-                        <th class="px-5 py-3 font-semibold">Lokasi yang dikelola</th>
                         <th class="px-5 py-3 font-semibold">Status</th>
                         <th class="px-5 py-3 text-right font-semibold">Tindakan</th>
                     </tr>
@@ -55,7 +54,6 @@
                             <td class="px-5 py-4 text-slate-600">{{ $operator->email }}</td>
                             <td class="px-5 py-4 text-slate-600">{{ $operator->nomor_telepon ?: '—' }}</td>
                             <td class="px-5 py-4"><span class="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-800">Operator</span></td>
-                            <td class="px-5 py-4 text-slate-600">{{ $operator->locations->pluck('nama_lokasi')->join(', ') ?: 'Belum ditetapkan' }}</td>
                             <td class="px-5 py-4">
                                 <span @class([
                                     'inline-flex rounded-full px-2.5 py-1 text-xs font-semibold',
@@ -78,7 +76,7 @@
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="7" class="px-5 py-12 text-center">
+                        <tr><td colspan="6" class="px-5 py-12 text-center">
                             <p class="font-semibold text-slate-800">Operator tidak ditemukan</p>
                             <p class="mt-1 text-sm text-slate-500">Ubah kata kunci atau tambahkan akun operator baru.</p>
                         </td></tr>

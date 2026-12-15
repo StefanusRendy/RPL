@@ -9,9 +9,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Charger extends Model
 {
     protected $table = 'chargers';
-
     protected $primaryKey = 'id_charger';
-
+    
     protected $fillable = [
         'id_locations',
         'kode_perangkat',
